@@ -148,6 +148,7 @@ struct LinuxApp {
     GtkWidget* setAngerChk = nullptr;
     GtkWidget* setPetChk = nullptr;
     GtkWidget* setGroomChk = nullptr;
+    GtkWidget* setDreamsChk = nullptr;
     GtkWidget* setCursorHuntChk = nullptr;
     GtkWidget* setPlayMouseChk = nullptr;
     GtkWidget* setWakeGrumpChk = nullptr;
@@ -2450,6 +2451,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
     setChk(app.setAngerChk, app.settings.enableAnger);
     setChk(app.setPetChk, app.settings.petInteraction);
     setChk(app.setGroomChk, app.settings.idleGrooming);
+    setChk(app.setDreamsChk, app.settings.sleepDreams);
     setChk(app.setCursorHuntChk, app.settings.cursorHunt);
     setChk(app.setPlayMouseChk, app.settings.idlePlayMouse);
     setChk(app.setWakeGrumpChk, app.settings.wakeGrump);
@@ -2575,7 +2577,7 @@ static void showSettingsWindow() {
         for (int i = 0; i < kuro_outline::kPresetCount; ++i) g_app->setOutlinePresetBtns[i] = nullptr;
         g_app->setGamepadCombo = nullptr;
         g_app->setKeyBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setSkinSwapChk = nullptr;
-        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = g_app->setLookChk = g_app->setKneadChk = g_app->setSneezeChk = g_app->setWakeGrumpChk = g_app->setPlayMouseChk = g_app->setCursorHuntChk = g_app->setGroomChk = nullptr;
+        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = g_app->setLookChk = g_app->setKneadChk = g_app->setSneezeChk = g_app->setWakeGrumpChk = g_app->setPlayMouseChk = g_app->setCursorHuntChk = g_app->setDreamsChk = g_app->setGroomChk = nullptr;
         g_app->setLevelKeyboardChk = nullptr;
         g_app->setKeySoundCombo = g_app->setKeySoundVolume = g_app->setPurrCombo = nullptr;
         g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
@@ -3364,6 +3366,13 @@ static void showSettingsWindow() {
             g_app->settings.save();
         }), nullptr);
         gtk_grid_attach(GTK_GRID(dg), app.setGroomChk, 0, dr++, 3, 1);
+        app.setDreamsChk = gtk_check_button_new_with_label(tr("睡觉会做梦", "Dreams While Asleep", "Видит сны"));
+        g_signal_connect(app.setDreamsChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.sleepDreams = gtk_toggle_button_get_active(b);
+            g_app->settings.save();
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(dg), app.setDreamsChk, 0, dr++, 3, 1);
         app.setCursorHuntChk = gtk_check_button_new_with_label(tr("扑抓鼠标指针", "Pounces at the Cursor", "Ловит курсор"));
         g_signal_connect(app.setCursorHuntChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
@@ -4811,6 +4820,7 @@ static guint desiredFrameIntervalMs(const LinuxApp& app) {
     if (busy) return 33;
     // Headphone nod/sway is continuous motion: keep it at 30fps instead of the 20fps idle rate (#52).
     if (app.physics.musicIntensity > 0.01f || app.physics.isMusicPlaying) return 33;
+    if (app.physics.dreamKind != DreamKind::None) return 50;   // dreams animate: 20 fps instead of 10
     if (app.physics.sleepiness > 0.6f) return 100;
     return 50;
 }
@@ -5519,6 +5529,7 @@ int main(int argc, char** argv) {
         else if (std::strcmp(idleDebug, "wake") == 0) { app.physics.wakeDebug = true; app.physics.idleDebugFast = false; }
         else if (std::strcmp(idleDebug, "play") == 0) app.physics.idleDebugOnly = IdleAction::PlayMouse;
         else if (std::strcmp(idleDebug, "pounce") == 0) { app.physics.pounceDebug = true; app.physics.idleDebugFast = false; }
+        else if (std::strcmp(idleDebug, "dream") == 0) { app.physics.dreamDebug = true; app.physics.idleDebugFast = false; }
     }
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.keySoundVolume);
