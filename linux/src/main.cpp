@@ -148,6 +148,8 @@ struct LinuxApp {
     GtkWidget* setAngerChk = nullptr;
     GtkWidget* setPetChk = nullptr;
     GtkWidget* setGroomChk = nullptr;
+    GtkWidget* setCursorHuntChk = nullptr;
+    GtkWidget* setPlayMouseChk = nullptr;
     GtkWidget* setWakeGrumpChk = nullptr;
     GtkWidget* setSneezeChk = nullptr;
     GtkWidget* setKneadChk = nullptr;
@@ -2448,6 +2450,8 @@ static void refreshSettingsWindow(LinuxApp& app) {
     setChk(app.setAngerChk, app.settings.enableAnger);
     setChk(app.setPetChk, app.settings.petInteraction);
     setChk(app.setGroomChk, app.settings.idleGrooming);
+    setChk(app.setCursorHuntChk, app.settings.cursorHunt);
+    setChk(app.setPlayMouseChk, app.settings.idlePlayMouse);
     setChk(app.setWakeGrumpChk, app.settings.wakeGrump);
     setChk(app.setSneezeChk, app.settings.idleSneeze);
     setChk(app.setKneadChk, app.settings.idleKnead);
@@ -2571,7 +2575,7 @@ static void showSettingsWindow() {
         for (int i = 0; i < kuro_outline::kPresetCount; ++i) g_app->setOutlinePresetBtns[i] = nullptr;
         g_app->setGamepadCombo = nullptr;
         g_app->setKeyBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setSkinSwapChk = nullptr;
-        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = g_app->setLookChk = g_app->setKneadChk = g_app->setSneezeChk = g_app->setWakeGrumpChk = g_app->setGroomChk = nullptr;
+        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = g_app->setLookChk = g_app->setKneadChk = g_app->setSneezeChk = g_app->setWakeGrumpChk = g_app->setPlayMouseChk = g_app->setCursorHuntChk = g_app->setGroomChk = nullptr;
         g_app->setLevelKeyboardChk = nullptr;
         g_app->setKeySoundCombo = g_app->setKeySoundVolume = g_app->setPurrCombo = nullptr;
         g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
@@ -3360,6 +3364,20 @@ static void showSettingsWindow() {
             g_app->settings.save();
         }), nullptr);
         gtk_grid_attach(GTK_GRID(dg), app.setGroomChk, 0, dr++, 3, 1);
+        app.setCursorHuntChk = gtk_check_button_new_with_label(tr("扑抓鼠标指针", "Pounces at the Cursor", "Ловит курсор"));
+        g_signal_connect(app.setCursorHuntChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.cursorHunt = gtk_toggle_button_get_active(b);
+            g_app->settings.save();
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(dg), app.setCursorHuntChk, 0, dr++, 3, 1);
+        app.setPlayMouseChk = gtk_check_button_new_with_label(tr("闲时玩鼠标", "Plays with the Mouse", "Играет с мышкой"));
+        g_signal_connect(app.setPlayMouseChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.idlePlayMouse = gtk_toggle_button_get_active(b);
+            g_app->settings.save();
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(dg), app.setPlayMouseChk, 0, dr++, 3, 1);
         app.setWakeGrumpChk = gtk_check_button_new_with_label(tr("被吵醒会发脾气", "Grumpy When Woken", "Ворчит, когда разбудили"));
         g_signal_connect(app.setWakeGrumpChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
@@ -5499,6 +5517,8 @@ int main(int argc, char** argv) {
         else if (std::strcmp(idleDebug, "knead") == 0) app.physics.idleDebugOnly = IdleAction::Knead;
         else if (std::strcmp(idleDebug, "sneeze") == 0) app.physics.idleDebugOnly = IdleAction::Sneeze;
         else if (std::strcmp(idleDebug, "wake") == 0) { app.physics.wakeDebug = true; app.physics.idleDebugFast = false; }
+        else if (std::strcmp(idleDebug, "play") == 0) app.physics.idleDebugOnly = IdleAction::PlayMouse;
+        else if (std::strcmp(idleDebug, "pounce") == 0) { app.physics.pounceDebug = true; app.physics.idleDebugFast = false; }
     }
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.keySoundVolume);
