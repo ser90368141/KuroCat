@@ -621,8 +621,8 @@ public:
 
     static constexpr float WakeGrumpDuration = 2.8f;
     static constexpr float WakeThumpStart = 0.25f;   // first thump
-    static constexpr float WakeThumpPeriod = 0.75f;  // raise, slam, rest
-    static constexpr int WakeThumps = 3;
+    static constexpr float WakeThumpPeriod = 0.45f;  // raise, slam, rest
+    static constexpr int WakeThumps = 5;
 
     // Woken from deep sleep: ears flat, glaring, and the tail thumps the table three times.
     static WakeGrumpFrame wakeGrumpAt(float t) {
@@ -641,12 +641,12 @@ public:
         if (k >= 0 && k < WakeThumps) {
             float u = local / WakeThumpPeriod - (float)k;    // 0..1 inside this thump
             if (u < 0.6f) {
-                g.tail = { -4.0f, -30.0f };                  // tail lifted high
+                g.tail = { -2.0f, -22.0f };                  // tail flicked up
             } else {
-                g.tail = { 30.0f, 38.0f };                   // slammed onto the table, clear of the keyboard
+                g.tail = { 14.0f, 24.0f };                   // slammed down by the hip, above the keyboard corner
                 g.slam = k;
                 float sinceImpact = (u - 0.72f) * WakeThumpPeriod;
-                if (sinceImpact >= 0.0f) g.flash = std::max(0.0f, 1.0f - sinceImpact / 0.25f);
+                if (sinceImpact >= 0.0f) g.flash = std::max(0.0f, 1.0f - sinceImpact / 0.12f);
             }
         }
         return g;
