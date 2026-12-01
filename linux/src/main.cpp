@@ -147,6 +147,7 @@ struct LinuxApp {
     GtkWidget* setDragAnimChk = nullptr;
     GtkWidget* setAngerChk = nullptr;
     GtkWidget* setPetChk = nullptr;
+    GtkWidget* setGroomChk = nullptr;
     GtkWidget* setKeySoundCombo = nullptr;
     GtkWidget* setKeySoundVolume = nullptr;
     GtkWidget* setPurrCombo = nullptr;
@@ -2442,6 +2443,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
     setChk(app.setDragAnimChk, app.settings.enableDragAnimation);
     setChk(app.setAngerChk, app.settings.enableAnger);
     setChk(app.setPetChk, app.settings.petInteraction);
+    setChk(app.setGroomChk, app.settings.idleGrooming);
     if (app.setTypingLimbCombo) {
         int limbIdx = (app.settings.footEasterEgg && app.settings.tailEasterEgg) ? 0
             : (app.settings.footEasterEgg ? 1 : (app.settings.tailEasterEgg ? 2 : 3));
@@ -2561,7 +2563,7 @@ static void showSettingsWindow() {
         for (int i = 0; i < kuro_outline::kPresetCount; ++i) g_app->setOutlinePresetBtns[i] = nullptr;
         g_app->setGamepadCombo = nullptr;
         g_app->setKeyBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setSkinSwapChk = nullptr;
-        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = nullptr;
+        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = g_app->setGroomChk = nullptr;
         g_app->setLevelKeyboardChk = nullptr;
         g_app->setKeySoundCombo = g_app->setKeySoundVolume = g_app->setPurrCombo = nullptr;
         g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
@@ -3343,6 +3345,13 @@ static void showSettingsWindow() {
             g_app->settings.save();
         }), nullptr);
         attachPair(dg, dr, app.setLockGazeChk, app.setPetChk);
+        app.setGroomChk = gtk_check_button_new_with_label(tr("闲时舔爪洗脸", "Idle Grooming", "Умывание без дела"));
+        g_signal_connect(app.setGroomChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.idleGrooming = gtk_toggle_button_get_active(b);
+            g_app->settings.save();
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(dg), app.setGroomChk, 0, dr++, 3, 1);
 
         app.setHighFpsChk = gtk_check_button_new_with_label(tr("高帧率 60fps", "High FPS (60fps)", "60 fps"));
         g_signal_connect(app.setHighFpsChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
@@ -4743,7 +4752,8 @@ static guint desiredFrameIntervalMs(const LinuxApp& app) {
         || app.physics.petHeadIntensity > 0.02f || app.physics.petBodyIntensity > 0.02f
         || app.physics.isSkinSwapping()
         || app.pluginRuntime.hasActiveAnimation()
-        || app.dropHoverState.active;
+        || app.dropHoverState.active
+        || app.physics.groomAmount > 0.01f || app.physics.rightPawGrooming;
     if (busy) return 33;
     // Headphone nod/sway is continuous motion: keep it at 30fps instead of the 20fps idle rate (#52).
     if (app.physics.musicIntensity > 0.01f || app.physics.isMusicPlaying) return 33;
@@ -5446,6 +5456,7 @@ int main(int argc, char** argv) {
     }
 
     app.settings.load();
+    app.physics.groomDebugFast = std::getenv("KUROCAT_DEBUG_GROOM") != nullptr;
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.keySoundVolume);
     SkinLibrary::customDir() = app.settings.customSkinsDir;
