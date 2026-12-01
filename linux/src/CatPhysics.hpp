@@ -1453,7 +1453,7 @@ public:
                         Pt shoulder = { SeatAnchor.x + bodyShiftX.value + 20.0f, 177.0f };
                         Pt c = cursorCanvasPoint();
                         float dx = c.x - shoulder.x, dy = c.y - shoulder.y, len = std::hypot(dx, dy);
-                        float reach = std::min(len, 75.0f);
+                        float reach = std::min(len, 125.0f);
                         pounceTarget_ = len > 0.001f ? Pt{ shoulder.x + dx / len * reach, shoulder.y + dy / len * reach } : shoulder;
                         pounceTarget_.x = std::clamp(pounceTarget_.x, 12.0f, CanvasWidth - 12.0f);
                         pounceTarget_.y = std::clamp(pounceTarget_.y, 40.0f, 300.0f);
