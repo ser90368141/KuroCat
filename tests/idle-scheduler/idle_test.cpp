@@ -188,7 +188,7 @@ static void testWakeGrump() {
     CHECK(s.physics.wakeGrumpActive(), "no grump right after waking from deep sleep");
     bool sawAnger = false;
     int impacts = countImpacts(s, 3.0, &sawAnger);
-    CHECK(impacts == CatPhysics::WakeThumps, "%d tail impacts, expected %d", impacts, CatPhysics::WakeThumps);
+    CHECK(impacts == CatPhysics::WakeHits, "%d tail impacts, expected %d", impacts, CatPhysics::WakeHits);
     CHECK(sawAnger, "no anger vein while grumpy");
     CHECK(!s.physics.wakeGrumpActive(), "still grumpy 3.3 s after waking");
 
