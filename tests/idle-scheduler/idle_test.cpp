@@ -1,0 +1,166 @@
+// Idle action scheduler test (Linux): steps CatPhysics on a simulated clock (one frame per step,
+// no sleeping), with no window and no input devices.
+//   g++ -std=c++17 -O2 -Wall -Wextra -I linux/src tests/idle-scheduler/idle_test.cpp \
+//       $(pkg-config --cflags --libs gtk+-3.0 cairo x11 xi) -lpthread -o idle_test && ./idle_test
+#include <cmath>
+#include <cstdio>
+#include <vector>
+#include "CatPhysics.hpp"
+
+static int failures = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { std::printf("FAIL line %d: ", __LINE__); \
+    std::printf(__VA_ARGS__); std::printf("\n"); ++failures; } } while (0)
+
+static constexpr float kDt = 1.0f / 30.0f;
+
+static const char* nameOf(IdleAction a) {
+    switch (a) {
+    case IdleAction::Groom: return "groom";
+    case IdleAction::LookAround: return "look";
+    case IdleAction::Knead: return "knead";
+    case IdleAction::Sneeze: return "sneeze";
+    default: return "none";
+    }
+}
+
+struct Sim {
+    InputEngine engine;
+    CatSettings settings;
+    CatPhysics physics;
+    SkinRenderStyle style = SkinRenderStyle::Standard;
+    double t0 = nowSeconds();
+
+    double t() const { return nowSeconds() - t0; }
+    void input() { engine.lastKeyActivityTime = engine.lastMouseMoveTime = nowSeconds(); }
+    void step() {
+        nowSecondsOffset() += kDt;
+        physics.step(kDt, 0.0f, 0.0f, 360.0f, engine, settings, SkinTypingStyle::Standard, style);
+    }
+    void run(double seconds) { double end = t() + seconds; while (t() < end) step(); }
+};
+
+// Must run first: no input since launch, so idle time counts from the clock's epoch.
+static void testStartsWithoutAnyInput() {
+    Sim s;
+    s.physics.idleDebugFast = true;
+    s.physics.idleDebugOnly = IdleAction::LookAround;
+    double startedAt = -1.0;
+    while (s.t() < 6.0 && startedAt < 0.0) {
+        s.step();
+        if (s.physics.idleAction() != IdleAction::None) startedAt = s.t();
+    }
+    CHECK(startedAt > 0.0, "no idle action without any input since launch");
+    CHECK(startedAt < 0.0 || (startedAt > 2.5 && startedAt < 3.6), "first action at %.2f s, expected ~3 s", startedAt);
+}
+
+// Debug-only mode: the action starts ~3 s after input and runs for its own duration.
+static void testDebugOnly(IdleAction a) {
+    Sim s;
+    s.physics.idleDebugFast = true;
+    s.physics.idleDebugOnly = a;
+    s.input();
+    double startedAt = -1.0, endedAt = -1.0;
+    bool sawGlow = false, sawKeycap = false, sawGroomPaw = false;
+    size_t maxSparkles = 0;
+    while (s.t() < 12.0 && endedAt < 0.0) {
+        s.step();
+        bool on = s.physics.idleAction() == a;
+        if (on && startedAt < 0.0) startedAt = s.t();
+        if (!on && startedAt >= 0.0) endedAt = s.t();
+        sawGlow |= !s.physics.keyGlow.empty();
+        sawKeycap |= !s.physics.floatingKeycaps.empty();
+        sawGroomPaw |= s.physics.rightPawGrooming;
+        maxSparkles = std::max(maxSparkles, s.physics.sparkles.size());
+    }
+    CHECK(startedAt > 2.9 && startedAt < 3.2, "%s started at %.2f s, expected ~3 s", nameOf(a), startedAt);
+    double expected = CatPhysics::idleActionDuration(a);
+    CHECK(endedAt > 0.0 && std::fabs((endedAt - startedAt) - expected) < 0.1,
+          "%s ran %.2f s, expected %.2f s", nameOf(a), endedAt - startedAt, expected);
+    CHECK(!sawKeycap, "%s spawned floating keycaps (must be visual only)", nameOf(a));
+    if (a == IdleAction::Knead) CHECK(sawGlow, "knead never lit a key");
+    else CHECK(!sawGlow, "%s lit a key", nameOf(a));
+    if (a == IdleAction::Groom) CHECK(sawGroomPaw, "groom never raised the grooming paw");
+    if (a == IdleAction::Sneeze || a == IdleAction::Knead) CHECK(maxSparkles > 0, "%s made no sparkles", nameOf(a));
+}
+
+// Random mode: timing windows, at most one groom per idle stretch, every action gets picked.
+static void testRandomSchedule() {
+    int counts[5] = {};
+    for (int episode = 0; episode < 150; ++episode) {
+        Sim s;
+        s.input();
+        IdleAction prev = IdleAction::None;
+        double lastEnd = -1.0;
+        int grooms = 0;
+        while (s.t() < 40.0) {
+            s.step();
+            IdleAction cur = s.physics.idleAction();
+            if (cur == prev) continue;
+            double at = s.t();
+            if (cur != IdleAction::None) {
+                ++counts[(int)cur];
+                if (cur == IdleAction::Groom) ++grooms;
+                CHECK(at < 36.1, "%s started at %.2f s (window ends at 36 s)", nameOf(cur), at);
+                if (lastEnd < 0.0) CHECK(at > 7.9 && at < 16.2, "first action at %.2f s, expected 8..16 s", at);
+                else CHECK(at - lastEnd > 5.9 && at - lastEnd < 12.2, "gap %.2f s, expected 6..12 s", at - lastEnd);
+            } else {
+                lastEnd = at;
+            }
+            prev = cur;
+        }
+        CHECK(grooms <= 1, "%d grooms in one idle stretch", grooms);
+    }
+    for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze })
+        CHECK(counts[(int)a] > 0, "%s was never picked", nameOf(a));
+    std::printf("picks over 150 idle stretches: groom %d, look %d, knead %d, sneeze %d\n",
+                counts[(int)IdleAction::Groom], counts[(int)IdleAction::LookAround],
+                counts[(int)IdleAction::Knead], counts[(int)IdleAction::Sneeze]);
+}
+
+// Input interrupts the running action, the pose eases back and the grooming paw leaves the face.
+static void testInputInterrupts(IdleAction a) {
+    Sim s;
+    s.physics.idleDebugFast = true;
+    s.physics.idleDebugOnly = a;
+    s.input();
+    s.run(3.6);
+    CHECK(s.physics.idleAction() == a, "%s not running at 3.6 s", nameOf(a));
+    s.input();
+    s.step();
+    CHECK(s.physics.idleAction() == IdleAction::None, "input did not interrupt %s", nameOf(a));
+    s.run(0.4);
+    CHECK(s.physics.idlePose.amount < 0.01f, "%s pose did not ease back (amount %.3f)", nameOf(a), s.physics.idlePose.amount);
+    s.run(1.0);
+    CHECK(!s.physics.rightPawGrooming, "grooming paw still in front after interrupting %s", nameOf(a));
+}
+
+// Nothing starts when every action is switched off or on a non-standard render style.
+static void testDisabled() {
+    Sim off;
+    off.settings.idleGrooming = off.settings.idleLookAround = off.settings.idleKnead = off.settings.idleSneeze = false;
+    off.input();
+    bool any = false;
+    while (off.t() < 40.0) { off.step(); any |= off.physics.idleAction() != IdleAction::None; }
+    CHECK(!any, "an idle action started with every action switched off");
+    for (SkinRenderStyle style : { SkinRenderStyle::Douni, SkinRenderStyle::Beagle, SkinRenderStyle::Dazed }) {
+        Sim s;
+        s.style = style;
+        s.input();
+        bool started = false;
+        while (s.t() < 40.0) { s.step(); started |= s.physics.idleAction() != IdleAction::None; }
+        CHECK(!started, "an idle action started on render style %d", (int)style);
+    }
+}
+
+int main() {
+    testStartsWithoutAnyInput();   // first: relies on the clock's epoch
+    for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze }) {
+        testDebugOnly(a);
+        testInputInterrupts(a);
+    }
+    testRandomSchedule();
+    testDisabled();
+    if (failures) { std::printf("idle scheduler: %d failure(s)\n", failures); return 1; }
+    std::printf("PASS: idle scheduler — launch start, per-action timing, random schedule, interrupts, toggles\n");
+    return 0;
+}

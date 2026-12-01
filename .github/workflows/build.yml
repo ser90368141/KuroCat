@@ -339,6 +339,9 @@ jobs:
               cd linux
               chmod +x build.sh build_deb.sh install.sh uninstall.sh
               ./build.sh
+              g++ -std=c++17 -O2 -Wall -Wextra -I src ../tests/idle-scheduler/idle_test.cpp \
+                $(pkg-config --cflags --libs gtk+-3.0 cairo x11 xi) -lpthread -o /tmp/idle_test
+              /tmp/idle_test
               ./build_deb.sh "$DEB_VER"
               DEB_CTRL_DIR="$(mktemp -d)"
               dpkg-deb -e "KuroCat-Linux-$(dpkg --print-architecture).deb" "$DEB_CTRL_DIR"
