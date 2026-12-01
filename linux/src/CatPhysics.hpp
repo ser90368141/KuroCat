@@ -84,6 +84,8 @@ struct CatSettings {
     bool idleLookAround = true; // idle "heard something" glance to the side
     bool idleKnead = true; // idle kneading on the keys under the paws
     bool idleSneeze = true; // idle sneeze
+    bool idlePlayMouse = true; // idle play with the desk mouse
+    bool cursorHunt = true; // stalk and pounce at a cursor creeping nearby
     bool wakeGrump = true; // grumpy tail thumping when woken from deep sleep
 
     bool showsKeyboardMarquee() const { return keyboardMarquee && obsCaptureMode != 2; }
@@ -175,6 +177,8 @@ struct CatSettings {
                 else if (k == "idleLookAround") idleLookAround = (std::stoi(v) != 0);
                 else if (k == "idleKnead") idleKnead = (std::stoi(v) != 0);
                 else if (k == "idleSneeze") idleSneeze = (std::stoi(v) != 0);
+                else if (k == "idlePlayMouse") idlePlayMouse = (std::stoi(v) != 0);
+                else if (k == "cursorHunt") cursorHunt = (std::stoi(v) != 0);
                 else if (k == "wakeGrump") wakeGrump = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
@@ -254,6 +258,8 @@ struct CatSettings {
           << "idleLookAround=" << (idleLookAround ? 1 : 0) << "\n"
           << "idleKnead=" << (idleKnead ? 1 : 0) << "\n"
           << "idleSneeze=" << (idleSneeze ? 1 : 0) << "\n"
+          << "idlePlayMouse=" << (idlePlayMouse ? 1 : 0) << "\n"
+          << "cursorHunt=" << (cursorHunt ? 1 : 0) << "\n"
           << "wakeGrump=" << (wakeGrump ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
@@ -403,7 +409,7 @@ struct GroomFrame {
 };
 
 // Short things the cat does on its own while the user is away (see the idle scheduler in step()).
-enum class IdleAction { None, Groom, LookAround, Knead, Sneeze };
+enum class IdleAction { None, Groom, LookAround, Knead, Sneeze, PlayMouse };
 
 // Head / gaze / ear / pupil pose an idle action asks for; blended over the normal pose by `amount`.
 struct IdlePose {
@@ -430,6 +436,15 @@ struct WakeGrumpFrame {
     Pt tail{0.0f, 0.0f};   // tailFlick target (canvas px; +y = down onto the table)
     int slam = -1;         // index of the thump whose downward slam is under way, else -1
     float flash = 0.0f;    // 1 at a tail impact, fading out
+};
+
+// One sample of playing with the desk mouse.
+struct PlayMouseFrame {
+    IdlePose pose;
+    float reach = 0.0f;    // 0 = left paw at rest, 1 = left paw at the mouse
+    float hover = 0.0f;    // paw height above the mouse (px)
+    Pt mouse{0.0f, 0.0f};  // desk-mouse offset target
+    int tap = -1;          // 0 = the swat, 1 = the pounce; only during a short window after contact
 };
 
 class CatPhysics {
@@ -617,11 +632,53 @@ public:
         return g;
     }
 
+    static constexpr float PlayMouseDuration = 4.6f;
+    static constexpr float PlaySwatAt = 1.0f;
+    static constexpr float PlayPounceAt = 2.3f;
+
+    // Play with the desk mouse: hover, swat it away, watch, pounce, drag it back home, let go.
+    static PlayMouseFrame playMouseAt(float t) {
+        auto ss = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+        PlayMouseFrame f;
+        if (t <= 0.0f || t >= PlayMouseDuration) return f;
+        f.pose.amount = t < 0.3f ? ss(t / 0.3f) : (t > PlayMouseDuration - 0.5f ? ss((PlayMouseDuration - t) / 0.5f) : 1.0f);
+        f.pose.headYaw = -0.45f;      // the mouse sits to the left
+        f.pose.headPitch = 0.35f;
+        f.pose.gazeX = -0.80f;
+        f.pose.gazeY = 0.85f;
+        f.pose.pupil = 1.25f;         // playful, big pupils
+        f.pose.earFold = -0.15f;      // ears forward
+        const Pt away = { -14.0f, 5.0f };   // where the swat sends the mouse
+        if (t < PlaySwatAt) {                              // reach out, hover, swat
+            f.reach = ss((t - 0.3f) / 0.5f);
+            f.hover = t < PlaySwatAt - 0.12f ? 10.0f : 10.0f * (PlaySwatAt - t) / 0.12f;
+        } else if (t < PlayPounceAt) {                     // it slid away: paw up, eyes on it
+            float k = ss((t - PlaySwatAt) / 0.25f);
+            f.mouse = { away.x * k, away.y * k };
+            f.reach = 1.0f;
+            f.hover = 14.0f * ss((t - PlaySwatAt) / 0.3f);
+            if (t > PlayPounceAt - 0.15f) f.hover = 14.0f * (PlayPounceAt - t) / 0.15f;   // slam down
+            f.pose.gazeX = -0.95f;
+        } else if (t < 3.9f) {                             // pinned: drag it back home
+            float k = ss((t - PlayPounceAt - 0.2f) / 1.2f);
+            f.mouse = { away.x * (1.0f - k), away.y * (1.0f - k) };
+            f.reach = 1.0f;
+            f.hover = 0.0f;
+        } else {                                           // let go, paw back to rest
+            f.reach = 1.0f - ss((t - 3.9f) / 0.5f);
+            f.hover = 6.0f * f.reach;
+        }
+        if (t >= PlaySwatAt && t < PlaySwatAt + 0.1f) f.tap = 0;
+        if (t >= PlayPounceAt && t < PlayPounceAt + 0.1f) f.tap = 1;
+        return f;
+    }
+
     static float idleActionDuration(IdleAction a) {
         return a == IdleAction::Groom ? GroomDuration
              : a == IdleAction::LookAround ? LookAroundDuration
              : a == IdleAction::Knead ? KneadDuration
-             : a == IdleAction::Sneeze ? SneezeDuration : 0.0f;
+             : a == IdleAction::Sneeze ? SneezeDuration
+             : a == IdleAction::PlayMouse ? PlayMouseDuration : 0.0f;
     }
 
     // Canvas-space target for the grooming (right) paw.
@@ -801,6 +858,9 @@ public:
     bool isGrooming() const { return idleAction_ == IdleAction::Groom; }
     bool isKneading() const { return idleAction_ == IdleAction::Knead; }
     IdleAction idleAction() const { return idleAction_; }
+    bool isPlayingMouse() const { return idleAction_ == IdleAction::PlayMouse; }
+    bool pounceDebug = false;       // KUROCAT_DEBUG_IDLE=pounce: stalk after 0.3 s, 2 s cool-down
+    int pounceStage() const { return pounceStage_; }   // 0 none, 1 stalk, 2 wiggle, 3 pounce, 4 recover
     float tailThumpFlash = 0.0f;    // impact marks at the tail tip (renderer)
     bool wakeDebug = false;         // KUROCAT_DEBUG_IDLE=wake: grump on any input after >= 3 s idle
     bool wakeGrumpActive() const { return wakeGrumpTimer_ >= 0.0f; }
@@ -1281,6 +1341,7 @@ public:
                 idleActionTimer_ = 0.0f;
                 if (pick == IdleAction::Groom) groomDoneThisIdle_ = true;
                 if (pick == IdleAction::Knead) kneadSparkPress_ = -1;
+                if (pick == IdleAction::PlayMouse) playTap_ = -1;
                 if (pick == IdleAction::LookAround) {
                     lookSide_ = randRange(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f;
                     earTwitch.velocity += lookSide_ * 5.0f;   // ear flick on the first turn
@@ -1298,6 +1359,17 @@ public:
             else if (idleAction_ == IdleAction::Sneeze) {
                 idlePose = sneezePose(idleActionTimer_);
                 yawnAmount = std::max(yawnAmount, sneezeMouth(idleActionTimer_));
+            }
+            else if (idleAction_ == IdleAction::PlayMouse) {
+                playFrame_ = playMouseAt(idleActionTimer_);
+                idlePose = playFrame_.pose;
+                if (playFrame_.tap >= 0 && playFrame_.tap != playTap_) {   // paw hits the mouse: click
+                    playTap_ = playFrame_.tap;
+                    mousePressLeft.value = 1.0f;
+                    mousePressLeft.target = 0.0f;
+                    earTwitch.velocity += 3.0f;
+                    if (playTap_ == 0) mouseOffset.x.velocity -= 90.0f;     // the swat sends it flying
+                }
             }
             else if (idleAction_ == IdleAction::Knead) {
                 kneadFrame_ = kneadFrameAt(idleActionTimer_);
@@ -1347,6 +1419,68 @@ public:
                     earTwitch.velocity += 4.0f;
                 }
             }
+        }
+
+        // Cursor hunt: a cursor creeping slowly near the cat gets stalked (crouch, big pupils, twitchy
+        // tail); when it stops, the cat wiggles and pounces at it with the right paw.
+        {
+            float speed = std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
+            bool canHunt = settings.cursorHunt && renderStyle == SkinRenderStyle::Standard && cursorValid_
+                && activeKeys.empty() && !isScruffDragging_ && scruffDrag.value < 0.02f && !gamepadConnected()
+                && dizzyIntensity.value < 0.05f && huntIntensity.value < 0.30f && sleepiness < 0.30f
+                && lieIntensity.value < 0.05f && petHeadIntensity < 0.05f && petBodyIntensity < 0.05f
+                && wakeGrumpTimer_ < 0.0f && !isSkinSwapping();
+            bool nearby = cursorDist_ > 25.0f && cursorDist_ < 260.0f;
+            float stalkNeed = pounceDebug ? 0.3f : 1.0f;
+            pounceCooldown_ = std::max(0.0f, pounceCooldown_ - dt);
+            if (!canHunt) {
+                pounceStage_ = 0;
+                stalkAccum_ = 0.0f;
+            } else if (pounceStage_ == 0) {
+                bool creeping = nearby && speed > 30.0f && speed < 700.0f && pounceCooldown_ <= 0.0f;
+                stalkAccum_ = creeping ? stalkAccum_ + dt : std::max(0.0f, stalkAccum_ - dt * 2.0f);
+                if (stalkAccum_ >= stalkNeed) { pounceStage_ = 1; pounceTimer_ = 0.0f; stillTime_ = 0.0f; }
+            } else {
+                pounceTimer_ += dt;
+                if (pounceStage_ == 1) {                                   // stalking
+                    stillTime_ = speed < 25.0f ? stillTime_ + dt : 0.0f;
+                    if (!nearby || speed > 1500.0f) { pounceStage_ = 0; stalkAccum_ = 0.0f; }
+                    else if (stillTime_ >= 0.25f || pounceTimer_ >= 3.0f) { pounceStage_ = 2; pounceTimer_ = 0.0f; }
+                } else if (pounceStage_ == 2) {                            // butt wiggle, then leap
+                    if (pounceTimer_ >= 0.45f) {
+                        pounceStage_ = 3;
+                        pounceTimer_ = 0.0f;
+                        Pt shoulder = { SeatAnchor.x + bodyShiftX.value + 20.0f, 177.0f };
+                        Pt c = cursorCanvasPoint();
+                        float dx = c.x - shoulder.x, dy = c.y - shoulder.y, len = std::hypot(dx, dy);
+                        float reach = std::min(len, 75.0f);
+                        pounceTarget_ = len > 0.001f ? Pt{ shoulder.x + dx / len * reach, shoulder.y + dy / len * reach } : shoulder;
+                        pounceTarget_.x = std::clamp(pounceTarget_.x, 12.0f, CanvasWidth - 12.0f);
+                        pounceTarget_.y = std::clamp(pounceTarget_.y, 40.0f, 300.0f);
+                        earTwitch.velocity += 5.0f;
+                    }
+                } else if (pounceStage_ == 3) {                            // paw out, pinned
+                    if (pounceTimer_ >= 0.2f && pounceTimer_ - dt < 0.2f) {
+                        Pt c = cursorCanvasPoint();
+                        if (std::hypot(c.x - pounceTarget_.x, c.y - pounceTarget_.y) < 18.0f) {   // caught it
+                            for (int i = 0; i < 4; ++i) {
+                                sparkles.push_back({
+                                    { pounceTarget_.x + randRange(-6.0f, 6.0f), pounceTarget_.y - 4.0f },
+                                    { randRange(-24.0f, 24.0f), randRange(-30.0f, -10.0f) },
+                                    0.0f, 0.8f, false
+                                });
+                            }
+                        }
+                    }
+                    if (pounceTimer_ >= 0.45f) { pounceStage_ = 4; pounceTimer_ = 0.0f; }
+                } else if (pounceStage_ == 4 && pounceTimer_ >= 0.45f) {   // paw back, cool down
+                    pounceStage_ = 0;
+                    stalkAccum_ = 0.0f;
+                    pounceCooldown_ = pounceDebug ? 2.0f : randRange(8.0f, 14.0f);
+                }
+            }
+            float wantStalk = (pounceStage_ >= 1 && pounceStage_ <= 3) ? 1.0f : 0.0f;
+            stalkAmount_ += (wantStalk - stalkAmount_) * std::min(1.0f, dt * 6.0f);
         }
 
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
@@ -1538,6 +1672,7 @@ public:
             std::clamp(rotVelDx * 0.0045f * flipSign, -5.5f, 5.5f),
             std::clamp(rotVelDy * 0.0045f, -4.5f, 4.5f)
         });
+        if (isPlayingMouse()) mouseOffset.setTarget(playFrame_.mouse);
         mouseOffset.step(dt, 120.0f, 16.0f);
         mousePressLeft.step(dt, 400.0f, 24.0f);
         mousePressRight.step(dt, 400.0f, 24.0f);
@@ -1702,6 +1837,12 @@ public:
                 leftPaw.setTarget(KeyboardLayout::canvasPointForKey(leftKey));
                 leftPawTyping = true;
                 leftPawOnMouse = false;
+            } else if (isPlayingMouse()) {
+                Pt onMouse = { liveMouse.x + 2.0f, liveMouse.y - 3.0f - playFrame_.hover };
+                leftPaw.setTarget({ LeftPawRest.x + (onMouse.x - LeftPawRest.x) * playFrame_.reach,
+                                    LeftPawRest.y + (onMouse.y - LeftPawRest.y) * playFrame_.reach });
+                leftPawTyping = false;
+                leftPawOnMouse = playFrame_.reach > 0.5f;
             } else if (isKneading()) {
                 leftPaw.setTarget(kneadFrame_.leftPaw);
                 leftPawTyping = true;
@@ -1735,6 +1876,10 @@ public:
                 rightPaw.setTarget(groomPawTarget(groomFrame_));
                 rightPawTyping = false;
                 rightPawGrooming = true;
+            } else if (pounceStage_ == 3) {
+                rightPaw.setTarget(pounceTarget_);
+                rightPawTyping = true;
+                rightPawGrooming = true;    // front layer: the pounce may cross the face
             } else if (isKneading()) {
                 rightPaw.setTarget(kneadFrame_.rightPaw);
                 rightPawTyping = true;
@@ -1797,6 +1942,7 @@ public:
             tailCurl.target = 0.0f;
             tailAgility.target = 0.0f;
         }
+        if (stalkAmount_ > 0.05f) tailAgility.target = std::max(tailAgility.target, stalkAmount_);   // twitchy tail
         tailFlick.step(dt, 150.0f, 12.0f);
         tailCurl.step(dt, 135.0f, 10.5f);
         tailAgility.step(dt, 40.0f, 10.0f);
@@ -1819,14 +1965,19 @@ public:
             targetBodyTilt = (avgX - 184.0f) * 0.0011f;
         }
         bodyShiftX.target = std::clamp(targetShiftX, -16.0f, 16.0f);
+        if (pounceStage_ == 2) bodyShiftX.target += std::sin(pounceTimer_ * 2.0f * 3.14159265f * 6.0f) * 3.0f;   // butt wiggle
+        if (pounceStage_ == 3) bodyShiftX.target += std::clamp((pounceTarget_.x - (SeatAnchor.x + 20.0f)) * 0.12f, -8.0f, 8.0f);   // lunge
         bodyTilt.target = std::clamp(targetBodyTilt, -0.12f, 0.12f) + scruffSwing.value * scruff;
         bodySquash.target = 1.0f - hunt * 0.11f + scruff * 0.16f;
         headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5f : (sleepiness * 5.0f * (1.0f - classicSleepBlend) + hunt * 10.5f))
             - scruff * 10.0f;
+        bodySquash.target -= 0.09f * stalkAmount_;     // crouch while stalking
+        headOffsetY.target += 7.0f * stalkAmount_;
         earFold.target = std::max(std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f), pluginEarFold) + sleepiness * 0.25f * (1.0f - 0.45f * classicSleepBlend) - hunt * 0.18f
             + scruff * 0.35f + anger * 0.45f + dizzy * 0.35f;
         earTwitch.target = 0.0f;
         earFold.target += (idlePose.earFold - earFold.target) * idlePose.amount;
+        earFold.target -= 0.22f * stalkAmount_;         // ears pricked forward
 
         bool wantCoverPaws = pluginPrivacyCover && (pluginPrivacyStyle == 1 || pluginPrivacyStyle == 2);
         float coverTarget = wantCoverPaws ? 1.0f : 0.0f;
@@ -1863,6 +2014,9 @@ public:
         float rawWorldDy = engine.lastCursorPos.y - headScreenY;
         float localWorldDx = hasRot ? (rawWorldDx * std::cos(-rotRad) - rawWorldDy * std::sin(-rotRad)) : rawWorldDx;
         float localWorldDy = hasRot ? (rawWorldDx * std::sin(-rotRad) + rawWorldDy * std::cos(-rotRad)) : rawWorldDy;
+        cursorRel_ = { localWorldDx / winScale * flipSign, localWorldDy / winScale };
+        cursorDist_ = std::hypot(cursorRel_.x, cursorRel_.y);
+        cursorValid_ = true;
         float curDx = (localWorldDx / 290.0f) * flipSign;
         float curDy = localWorldDy / 260.0f;
         float curMag = std::hypot(curDx, curDy);
@@ -1936,6 +2090,7 @@ public:
         if (hindFootActive.value > 0.3f) pupilScale.target = 1.24f;
         else if (now - engine.lastKeyActivityTime > 0.45 && now - engine.lastMouseClickTime > 0.45) pupilScale.target = 1.0f;
         pupilScale.target += (idlePose.pupil - pupilScale.target) * idlePose.amount;
+        pupilScale.target = std::max(pupilScale.target, 1.0f + 0.32f * stalkAmount_);
         pupilScale.step(dt, 150.0f, 18.0f);
 
         if (isBlinking_) {
@@ -2012,6 +2167,22 @@ private:
     bool deepSleep_ = false;
     int wakeSlam_ = -1;
     int wakeImpact_ = -1;
+    PlayMouseFrame playFrame_;
+    int playTap_ = -1;
+    int pounceStage_ = 0;
+    float pounceTimer_ = 0.0f;
+    float stalkAccum_ = 0.0f;
+    float stillTime_ = 0.0f;
+    float pounceCooldown_ = 0.0f;
+    float stalkAmount_ = 0.0f;
+    Pt pounceTarget_{0.0f, 0.0f};
+    Pt cursorRel_{0.0f, 0.0f};      // cursor relative to the head, canvas units (previous frame)
+    float cursorDist_ = 1.0e9f;
+    bool cursorValid_ = false;
+
+    Pt cursorCanvasPoint() const {
+        return { SeatAnchor.x + bodyShiftX.value + cursorRel_.x, 124.0f + headOffsetY.value + cursorRel_.y };
+    }
     double prevWakeIdle_ = 0.0;
 
     void startWakeGrump() {
@@ -2025,19 +2196,22 @@ private:
         bool canLook = settings.idleLookAround;
         bool canKnead = settings.idleKnead;
         bool canSneeze = settings.idleSneeze;
+        bool canPlay = settings.idlePlayMouse && !isTabletActive;
         if (idleDebugOnly == IdleAction::Groom) return canGroom ? IdleAction::Groom : IdleAction::None;
         if (idleDebugOnly == IdleAction::LookAround) return canLook ? IdleAction::LookAround : IdleAction::None;
         if (idleDebugOnly == IdleAction::Knead) return canKnead ? IdleAction::Knead : IdleAction::None;
         if (idleDebugOnly == IdleAction::Sneeze) return canSneeze ? IdleAction::Sneeze : IdleAction::None;
-        // Weighted pick among the enabled actions: groom 0.3, knead 0.3, look around 0.3, sneeze 0.1.
-        float wG = canGroom ? 0.3f : 0.0f, wK = canKnead ? 0.3f : 0.0f;
-        float wL = canLook ? 0.3f : 0.0f, wS = canSneeze ? 0.1f : 0.0f;
-        float total = wG + wK + wL + wS;
+        if (idleDebugOnly == IdleAction::PlayMouse) return canPlay ? IdleAction::PlayMouse : IdleAction::None;
+        // Weighted pick: groom 0.25, knead 0.25, look around 0.25, play with the mouse 0.15, sneeze 0.1.
+        float wG = canGroom ? 0.25f : 0.0f, wK = canKnead ? 0.25f : 0.0f;
+        float wL = canLook ? 0.25f : 0.0f, wP = canPlay ? 0.15f : 0.0f, wS = canSneeze ? 0.1f : 0.0f;
+        float total = wG + wK + wL + wP + wS;
         if (total <= 0.0f) return IdleAction::None;
         float r = randRange(0.0f, total);
         if (r < wG) return IdleAction::Groom;
         if (r < wG + wK) return IdleAction::Knead;
         if (r < wG + wK + wL) return IdleAction::LookAround;
+        if (r < wG + wK + wL + wP) return IdleAction::PlayMouse;
         return IdleAction::Sneeze;
     }
     PhysicalKey recentLeftKey_ = PhysicalKey::None;
