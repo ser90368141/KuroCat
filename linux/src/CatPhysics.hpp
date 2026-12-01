@@ -608,7 +608,7 @@ public:
             if (u < 0.6f) {
                 g.tail = { -4.0f, -30.0f };                  // tail lifted high
             } else {
-                g.tail = { 8.0f, 40.0f };                    // slammed down onto the table
+                g.tail = { 30.0f, 38.0f };                   // slammed onto the table, clear of the keyboard
                 g.slam = k;
                 float sinceImpact = (u - 0.72f) * WakeThumpPeriod;
                 if (sinceImpact >= 0.0f) g.flash = std::max(0.0f, 1.0f - sinceImpact / 0.25f);
