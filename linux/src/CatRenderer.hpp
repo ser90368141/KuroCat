@@ -590,6 +590,12 @@ public:
             drawDecorations(cr, seatX, seatY, headCenter, physics, skin, nullptr, nullptr,
                             anchorBit(SkinAnchorPoint::Face) | anchorBit(SkinAnchorPoint::HeadTop));
         }
+        // Idle grooming: the licking paw sits in front of the face, the tongue on top of the paw.
+        if (physics.rightPawGrooming && !holdingGamepad) {
+            if (whiteOutlineEnabled()) drawFrontPaws(cr, seatX, seatY, breath, physics, skin, true, nullptr, false, PawPass::GroomOnly);
+            drawFrontPaws(cr, seatX, seatY, breath, physics, skin, false, nullptr, false, PawPass::GroomOnly);
+        }
+        if (!holdingGamepad) drawGroomTongue(cr, headCenter, physics, skin);
 
         if (physics.pluginFrontPawCoverProgress > 0.001f && !holdingGamepad) {
             drawFrontPaws(cr, seatX, seatY, breath, physics, skin, false, &headCenter, true);
@@ -3676,6 +3682,35 @@ private:
         cairo_restore(cr);
     }
 
+    // Small tongue flicking out of the mouth while the cat licks its paw (idle grooming).
+    static void drawGroomTongue(cairo_t* cr, Pt center, const CatPhysics& physics, const SkinSpec& skin) {
+        float t = std::clamp(physics.groomTongue, 0.0f, 1.0f);
+        if (t < 0.03f) return;
+        cairo_save(cr);
+        cairo_translate(cr, center.x, center.y);
+        cairo_rotate(cr, physics.headTilt.value);
+        if (skin.shape.headScale != 1.0f) cairo_scale(cr, skin.shape.headScale, skin.shape.headScale);
+        float yawRad = physics.headYaw.value * kurorig::YawPerUnit;
+        float pitchRad = physics.headPitch.value * kurorig::PitchPerUnit;
+        Pt m = projectHead3D(0.0f, 12.4f, 28.8f, yawRad, pitchRad);
+        double len = 2.0 + 6.0 * t, w = 2.6;
+        cairo_new_path(cr);
+        cairo_move_to(cr, m.x - w, m.y);
+        cairo_curve_to(cr, m.x - w, m.y + len * 0.7, m.x - w * 0.6, m.y + len, m.x, m.y + len);
+        cairo_curve_to(cr, m.x + w * 0.6, m.y + len, m.x + w, m.y + len * 0.7, m.x + w, m.y);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 0.96, 0.48, 0.56, 0.95);
+        cairo_fill(cr);
+        cairo_set_source_rgba(cr, 0.78, 0.25, 0.34, 0.50);
+        cairo_set_line_width(cr, 0.8);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_new_path(cr);
+        cairo_move_to(cr, m.x, m.y + 0.8);
+        cairo_line_to(cr, m.x, m.y + len * 0.6);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
+
     static void drawPatternedMuzzle(cairo_t* cr, float yawRad, float pitchRad) {
         const Pt local[] = {{-2.90f, 8.50f}, {-1.80f, 8.10f}, {1.80f, 8.10f}, {2.90f, 8.50f}, {3.20f, 8.90f}, {0.80f, 12.10f}, {0.00f, 12.30f}, {-0.80f, 12.10f}, {-3.20f, 8.90f}, {-2.90f, 8.50f}, {-5.90f, 14.40f}, {-4.70f, 18.00f}, {-1.40f, 18.00f}, {0.00f, 14.30f}, {1.40f, 18.00f}, {4.70f, 18.00f}, {5.90f, 14.40f}, {0.00f, 12.00f}};
         Pt p[18];
@@ -4354,8 +4389,10 @@ private:
         cairo_restore(cr);
     }
 
+    enum class PawPass { All, GroomOnly };
+
     static void drawFrontPaws(cairo_t* cr, float seatX, float seatY, float breath, const CatPhysics& physics, const SkinSpec& skin,
-                              bool outlineOnly = false, const Pt* headCenterPtr = nullptr, bool overlayPass = false) {
+                              bool outlineOnly = false, const Pt* headCenterPtr = nullptr, bool overlayPass = false, PawPass pass = PawPass::All) {
         Pt lPos = physics.leftPaw.point();
         Pt rPos = physics.rightPaw.point();
         const bool gamepad = skin.supportsGamepad() && physics.holdsGamepad();
@@ -4405,6 +4442,7 @@ private:
         // Unified 2-forepaw solver for plugin privacy-cover / shy-peek (never 4 paws!)
         float coverP = std::clamp(physics.pluginFrontPawCoverProgress, 0.0f, 1.0f);
         if (coverP > 0.001f && !gamepad) {
+            if (pass == PawPass::GroomOnly) return;
             if (!outlineOnly && !overlayPass) return;
             float t = coverP * coverP * (3.0f - 2.0f * coverP);
             float hs = skin.shape.headScale;
@@ -4442,32 +4480,37 @@ private:
         }
         if (overlayPass) return;
 
-        if (gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping)) {
-            if (lieS < 0.78f) {
-                cairo_save(cr);
-                if (!outlineOnly && idleAlpha < 0.995) cairo_push_group(cr);
-                drawIdleFrontLeg(cr, lIdleTop, { seatX - idleBotX, idleBotY }, true, skin, outlineOnly);
-                if (!outlineOnly && idleAlpha < 0.995) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, idleAlpha); }
-                cairo_restore(cr);
+        if (pass == PawPass::All) {
+            if (gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping)) {
+                if (lieS < 0.78f) {
+                    cairo_save(cr);
+                    if (!outlineOnly && idleAlpha < 0.995) cairo_push_group(cr);
+                    drawIdleFrontLeg(cr, lIdleTop, { seatX - idleBotX, idleBotY }, true, skin, outlineOnly);
+                    if (!outlineOnly && idleAlpha < 0.995) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, idleAlpha); }
+                    cairo_restore(cr);
+                }
+            } else {
+                Pt mid = { (lSh.x + lPos.x) * 0.5f - (physics.leftPawOnMouse ? 8.0f : 6.0f) - elbowFlare,
+                           (lSh.y + lPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
+                drawLimb(cr, lSh, mid, lPos, limbStartW, limbEndW, false, 0.78f, skin, true, outlineOnly);
             }
-        } else {
-            Pt mid = { (lSh.x + lPos.x) * 0.5f - (physics.leftPawOnMouse ? 8.0f : 6.0f) - elbowFlare,
-                       (lSh.y + lPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
-            drawLimb(cr, lSh, mid, lPos, limbStartW, limbEndW, false, 0.78f, skin, true, outlineOnly);
         }
 
-        if (gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping)) {
-            if (lieS < 0.78f) {
-                cairo_save(cr);
-                if (!outlineOnly && idleAlpha < 0.995) cairo_push_group(cr);
-                drawIdleFrontLeg(cr, rIdleTop, { seatX + idleBotX, idleBotY }, false, skin, outlineOnly);
-                if (!outlineOnly && idleAlpha < 0.995) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, idleAlpha); }
-                cairo_restore(cr);
+        bool drawRight = (pass == PawPass::All) ? !physics.rightPawGrooming : physics.rightPawGrooming;
+        if (drawRight) {
+            if (gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping)) {
+                if (lieS < 0.78f) {
+                    cairo_save(cr);
+                    if (!outlineOnly && idleAlpha < 0.995) cairo_push_group(cr);
+                    drawIdleFrontLeg(cr, rIdleTop, { seatX + idleBotX, idleBotY }, false, skin, outlineOnly);
+                    if (!outlineOnly && idleAlpha < 0.995) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, idleAlpha); }
+                    cairo_restore(cr);
+                }
+            } else {
+                Pt mid = { (rSh.x + rPos.x) * 0.5f + 4.0f + elbowFlare,
+                           (rSh.y + rPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
+                drawLimb(cr, rSh, mid, rPos, limbStartW, limbEndW, true, 0.78f, skin, true, outlineOnly);
             }
-        } else {
-            Pt mid = { (rSh.x + rPos.x) * 0.5f + 4.0f + elbowFlare,
-                       (rSh.y + rPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
-            drawLimb(cr, rSh, mid, rPos, limbStartW, limbEndW, true, 0.78f, skin, true, outlineOnly);
         }
     }
 
