@@ -5087,6 +5087,7 @@ private:
             double flap = 0.25 + 0.75 * std::fabs(std::sin(t * 11.0));
             cairo_save(cr);
             cairo_translate(cr, x, y);
+            cairo_scale(cr, 1.4, 1.4);
             for (int side = -1; side <= 1; side += 2) {
                 cairo_save(cr);
                 cairo_scale(cr, side * flap, 1.0);
@@ -5197,7 +5198,7 @@ private:
         const RGBA fill = { 1.0, 1.0, 1.0, 0.94 };
         const RGBA edge = { 0.55, 0.58, 0.66, 0.9 };
         cairo_save(cr);
-        const double dx[3] = { 22.0, 34.0, 46.0 }, dy[3] = { -36.0, -54.0, -72.0 }, dr[3] = { 2.6, 3.8, 5.2 };
+        const double dx[3] = { 46.0, 55.0, 62.0 }, dy[3] = { -36.0, -52.0, -68.0 }, dr[3] = { 2.4, 3.4, 4.6 };   // past the ear, up to the cloud
         for (int i = 0; i < 3; ++i) {
             double a = std::clamp((double)f.dots - i, 0.0, 1.0);
             if (a <= 0.0) continue;
