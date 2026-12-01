@@ -3,13 +3,14 @@
 //       $(pkg-config --cflags --libs gtk+-3.0 cairo) -o render_idle
 //   ./render_idle OUT_DIR [skin.kurocat ...]
 //     built-in coats -> groom-black.png, look-black.png, knead-black.png, sneeze-black.png,
-//                       wake-black.png, and the same five for orangeWhite
+//                       wake-black.png, play-black.png, and the same six for orangeWhite
 //     each skin      -> <name>-groom.png, <name>-look.png, <name>-knead.png, <name>-sneeze.png,
-//                       <name>-wake.png
+//                       <name>-wake.png, <name>-play.png
 // Each sheet is 7 columns of 360 x 320 cells showing t = 0.0 .. in steps:
 // groom sheets 27 frames (0.2 s steps, t = 0.0 .. 5.2), look-around sheets 14 frames (0.2 s),
 // knead sheets 23 frames (0.2 s, t = 0.0 .. 4.4), sneeze sheets 19 frames (0.1 s, t = 0.0 .. 1.8),
-// wake-up grump sheets 28 frames (0.1 s, t = 0.0 .. 2.7).
+// wake-up grump sheets 28 frames (0.1 s, t = 0.0 .. 2.7), mouse-play sheets 24 frames
+// (0.2 s, t = 0.0 .. 4.6).
 #include <cstdio>
 #include <string>
 #include "CatRenderer.hpp"
@@ -21,6 +22,7 @@ static constexpr int kLookFrames = 14;
 static constexpr int kKneadFrames = 23;
 static constexpr int kSneezeFrames = 19;
 static constexpr int kWakeFrames = 28;
+static constexpr int kPlayFrames = 24;
 
 // Sets the per-frame state of `p` for time `t`; the common fields are already filled in.
 using FrameSetup = void (*)(CatPhysics& p, float t);
@@ -96,6 +98,26 @@ static void setupWakeGrump(CatPhysics& p, float t) {
     p.tailThumpFlash = g.flash;
 }
 
+static void setupPlayMouse(CatPhysics& p, float t) {
+    PlayMouseFrame f = CatPhysics::playMouseAt(t);
+    const IdlePose& pose = f.pose;
+    p.idlePose = pose;
+    p.headYaw.value = pose.headYaw * pose.amount;
+    p.headPitch.value = pose.headPitch * pose.amount;
+    p.eyeGaze.x.value = pose.gazeX * pose.amount;
+    p.eyeGaze.y.value = pose.gazeY * pose.amount;
+    p.earFold.value = pose.earFold * pose.amount;
+    p.pupilScale.value = 1.0f + (pose.pupil - 1.0f) * pose.amount;
+    p.mouseOffset.x.value = f.mouse.x;
+    p.mouseOffset.y.value = f.mouse.y;
+    Pt mouse = { CatPhysics::MouseBaseCenter.x + f.mouse.x, CatPhysics::MouseBaseCenter.y + f.mouse.y };
+    Pt onMouse = { mouse.x + 2.0f, mouse.y - 3.0f - f.hover };
+    p.leftPaw.x.value = CatPhysics::LeftPawRest.x + (onMouse.x - CatPhysics::LeftPawRest.x) * f.reach;
+    p.leftPaw.y.value = CatPhysics::LeftPawRest.y + (onMouse.y - CatPhysics::LeftPawRest.y) * f.reach;
+    p.leftPawOnMouse = f.reach > 0.5f;
+    p.mousePressLeft.value = f.tap >= 0 ? 1.0f : 0.0f;
+}
+
 static void drawFrame(cairo_t* cr, float t, FrameSetup setup, const CatSettings& settings, const SkinSpec& skin) {
     CatPhysics p;
     p.time = 0.7f;
@@ -162,6 +184,7 @@ int main(int argc, char** argv) {
     if (!renderSheet(out + "/knead-black.png", kKneadFrames, setupKnead, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
     if (!renderSheet(out + "/sneeze-black.png", kSneezeFrames, setupSneeze, settings, builtInSkin(CatCoatTheme::ClassicBlack), 0.1)) return 1;
     if (!renderSheet(out + "/wake-black.png", kWakeFrames, setupWakeGrump, settings, builtInSkin(CatCoatTheme::ClassicBlack), 0.1)) return 1;
+    if (!renderSheet(out + "/play-black.png", kPlayFrames, setupPlayMouse, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
 
     settings.coatTheme = CatCoatTheme::OrangeWhite;
     settings.eyeTheme = EyeColorTheme::ReferenceHazel;
@@ -170,6 +193,7 @@ int main(int argc, char** argv) {
     if (!renderSheet(out + "/knead-orangeWhite.png", kKneadFrames, setupKnead, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
     if (!renderSheet(out + "/sneeze-orangeWhite.png", kSneezeFrames, setupSneeze, settings, builtInSkin(CatCoatTheme::OrangeWhite), 0.1)) return 1;
     if (!renderSheet(out + "/wake-orangeWhite.png", kWakeFrames, setupWakeGrump, settings, builtInSkin(CatCoatTheme::OrangeWhite), 0.1)) return 1;
+    if (!renderSheet(out + "/play-orangeWhite.png", kPlayFrames, setupPlayMouse, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
 
     // Extra skins from the command line, all with soft amber eyes.
     for (int i = 2; i < argc; ++i) {
@@ -188,10 +212,11 @@ int main(int argc, char** argv) {
         if (!renderSheet(out + "/" + name + "-knead.png", kKneadFrames, setupKnead, skinSettings, skin)) return 1;
         if (!renderSheet(out + "/" + name + "-sneeze.png", kSneezeFrames, setupSneeze, skinSettings, skin, 0.1)) return 1;
         if (!renderSheet(out + "/" + name + "-wake.png", kWakeFrames, setupWakeGrump, skinSettings, skin, 0.1)) return 1;
+        if (!renderSheet(out + "/" + name + "-play.png", kPlayFrames, setupPlayMouse, skinSettings, skin)) return 1;
     }
 
-    std::printf("rendered groom (%d frames), look-around (%d frames), knead (%d frames), sneeze (%d frames) "
-                "and wake-up grump (%d frames) sheets into %s, plus %d custom skin(s)\n",
-                kGroomFrames, kLookFrames, kKneadFrames, kSneezeFrames, kWakeFrames, out.c_str(), argc - 2);
+    std::printf("rendered groom (%d frames), look-around (%d frames), knead (%d frames), sneeze (%d frames), "
+                "wake-up grump (%d frames) and mouse-play (%d frames) sheets into %s, plus %d custom skin(s)\n",
+                kGroomFrames, kLookFrames, kKneadFrames, kSneezeFrames, kWakeFrames, kPlayFrames, out.c_str(), argc - 2);
     return 0;
 }
