@@ -86,6 +86,7 @@ struct CatSettings {
     bool idleSneeze = true; // idle sneeze
     bool idlePlayMouse = true; // idle play with the desk mouse
     bool cursorHunt = true; // stalk and pounce at a cursor creeping nearby
+    bool sleepDreams = true; // dream bubbles and twitches in deep sleep
     bool wakeGrump = true; // grumpy tail thumping when woken from deep sleep
 
     bool showsKeyboardMarquee() const { return keyboardMarquee && obsCaptureMode != 2; }
@@ -179,6 +180,7 @@ struct CatSettings {
                 else if (k == "idleSneeze") idleSneeze = (std::stoi(v) != 0);
                 else if (k == "idlePlayMouse") idlePlayMouse = (std::stoi(v) != 0);
                 else if (k == "cursorHunt") cursorHunt = (std::stoi(v) != 0);
+                else if (k == "sleepDreams") sleepDreams = (std::stoi(v) != 0);
                 else if (k == "wakeGrump") wakeGrump = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
@@ -260,6 +262,7 @@ struct CatSettings {
           << "idleSneeze=" << (idleSneeze ? 1 : 0) << "\n"
           << "idlePlayMouse=" << (idlePlayMouse ? 1 : 0) << "\n"
           << "cursorHunt=" << (cursorHunt ? 1 : 0) << "\n"
+          << "sleepDreams=" << (sleepDreams ? 1 : 0) << "\n"
           << "wakeGrump=" << (wakeGrump ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
@@ -445,6 +448,23 @@ struct PlayMouseFrame {
     float hover = 0.0f;    // paw height above the mouse (px)
     Pt mouse{0.0f, 0.0f};  // desk-mouse offset target
     int tap = -1;          // 0 = the swat, 1 = the pounce; only during a short window after contact
+};
+
+// What the cat dreams about in deep sleep (drawn in a thought bubble).
+enum class DreamKind { None, Fish, Mouse, Butterfly, Yarn, Food, Vacuum };
+
+// One sample of a dream: bubble visibility and how the sleeping body reacts.
+struct DreamFrame {
+    float bubble = 0.0f;      // cloud visibility 0..1
+    float dots = 0.0f;        // 0..3 trail dots between the head and the cloud
+    float content = 0.0f;     // 0..1 picture inside the cloud
+    float earTwitch = 0.0f;   // target for the ear twitch spring
+    float earFold = 0.0f;     // extra ear fold (the nightmare flattens them)
+    float mouth = 0.0f;       // lip smacking (yawn mouth)
+    float tongue = 0.0f;      // tongue flick
+    float tailTwitch = 0.0f;  // tail-tip twitch while lying (px)
+    float drool = 0.0f;       // drool drop 0..1
+    float shiver = 0.0f;      // nightmare shiver 0..1
 };
 
 class CatPhysics {
@@ -673,6 +693,55 @@ public:
         return f;
     }
 
+    static constexpr float DreamDuration = 7.0f;
+
+    // One dream: dots pop up, the cloud grows, the picture plays, then it all fades; the sleeping
+    // body reacts to what is being dreamt.
+    static DreamFrame dreamAt(DreamKind k, float t) {
+        auto ss = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+        const float pi = 3.14159265f;
+        DreamFrame f;
+        if (k == DreamKind::None || t <= 0.0f || t >= DreamDuration) return f;
+        f.dots = std::clamp(t / 0.15f, 0.0f, 3.0f);                    // three dots, one by one
+        f.bubble = t < 0.6f ? ss((t - 0.45f) / 0.15f) : (t > DreamDuration - 0.4f ? ss((DreamDuration - t) / 0.4f) : 1.0f);
+        if (t > DreamDuration - 0.4f) f.dots = 3.0f * ss((DreamDuration - t) / 0.4f);
+        f.content = ss((t - 0.6f) / 0.3f);
+        if (t > DreamDuration - 0.7f) f.content *= ss((DreamDuration - 0.4f - t) / 0.3f);
+        float live = f.content;                                        // reactions follow the picture
+        switch (k) {
+        case DreamKind::Fish:
+            f.mouth = 0.18f * live * std::pow(std::max(0.0f, std::sin(t * 5.0f)), 2.0f);
+            f.tongue = live * (std::fmod(t, 1.6f) < 0.25f ? std::sin(std::fmod(t, 1.6f) / 0.25f * pi) : 0.0f);
+            f.earTwitch = 0.3f * live * std::sin(t * 2.0f);
+            break;
+        case DreamKind::Mouse:
+            f.earTwitch = live * std::sin(t * 9.0f) * (std::fmod(t, 2.0f) < 1.0f ? 1.0f : 0.2f);
+            f.tailTwitch = live * 4.0f * std::sin(t * 11.0f) * (std::fmod(t + 0.5f, 2.0f) < 1.0f ? 1.0f : 0.0f);
+            break;
+        case DreamKind::Butterfly:
+            f.earTwitch = 0.8f * live * std::sin(t * 3.0f);
+            break;
+        case DreamKind::Yarn:
+            f.tailTwitch = live * 5.0f * std::sin(t * 6.0f);
+            f.earTwitch = 0.3f * live * std::sin(t * 6.0f + 1.0f);
+            break;
+        case DreamKind::Food:
+            f.drool = live * ss((t - 2.0f) / 3.5f);
+            f.mouth = 0.10f * live * std::pow(std::max(0.0f, std::sin(t * 4.0f)), 2.0f);
+            break;
+        case DreamKind::Vacuum: {                                      // the nightmare
+            float come = std::clamp((t - 0.9f) / 4.5f, 0.0f, 1.0f);
+            f.earFold = 0.55f * live * come;
+            f.shiver = live * come;
+            f.tailTwitch = live * come * 6.0f * std::sin(t * 17.0f);
+            break;
+        }
+        default:
+            break;
+        }
+        return f;
+    }
+
     static float idleActionDuration(IdleAction a) {
         return a == IdleAction::Groom ? GroomDuration
              : a == IdleAction::LookAround ? LookAroundDuration
@@ -861,6 +930,11 @@ public:
     bool isPlayingMouse() const { return idleAction_ == IdleAction::PlayMouse; }
     bool pounceDebug = false;       // KUROCAT_DEBUG_IDLE=pounce: stalk after 0.3 s, 2 s cool-down
     int pounceStage() const { return pounceStage_; }   // 0 none, 1 stalk, 2 wiggle, 3 pounce, 4 recover
+    DreamKind dreamKind = DreamKind::None;   // current dream (renderer draws the bubble)
+    float dreamTime = 0.0f;                   // seconds into the current dream
+    float sleepTailTwitch = 0.0f;             // tail-tip twitch while lying (renderer)
+    float droolAmount = 0.0f;                 // drool drop 0..1 (renderer)
+    bool dreamDebug = false;                  // KUROCAT_DEBUG_IDLE=dream: fall asleep after 3 s idle
     float tailThumpFlash = 0.0f;    // impact marks at the tail tip (renderer)
     bool wakeDebug = false;         // KUROCAT_DEBUG_IDLE=wake: grump on any input after >= 3 s idle
     bool wakeGrumpActive() const { return wakeGrumpTimer_ >= 0.0f; }
@@ -1267,7 +1341,7 @@ public:
             sleepiness += (targetSleep - sleepiness) * dt * 1.5f;
             if (sleepiness > 0.8f) {
                 sleepZCooldown_ -= dt;
-                if (sleepZCooldown_ <= 0.0f) {
+                if (sleepZCooldown_ <= 0.0f && dreamKind == DreamKind::None) {   // no Z while a dream shows
                     sleepZCooldown_ = 2.6f;
                     sparkles.push_back({ { SeatAnchor.x + 42.0f, 100.0f }, { 12.0f, -18.0f }, 0.0f, 1.1f, true });
                 }
@@ -1394,6 +1468,38 @@ public:
             groomEyeCloseNear = std::max(0.0f, groomEyeCloseNear - dt * 5.0f);
             groomEyeCloseFar = std::max(0.0f, groomEyeCloseFar - dt * 5.0f);
         }
+
+        // Dreams: in deep sleep a thought bubble shows what the cat dreams about, and the sleeping
+        // body reacts (ear twitches, lip smacking, a tail twitch, drool, a nightmare shiver).
+        if (dreamDebug && settings.sleepDreams && activeKeys.empty() && wakeIdle >= 3.0) {
+            sleepiness = 1.0f;                                         // debug: doze off right away
+        }
+        bool canDream = settings.sleepDreams && renderStyle == SkinRenderStyle::Standard
+            && sleepiness > 0.9f && lieIntensity.value > 0.6f && !isScruffDragging_;
+        if (!canDream) {
+            dreamKind = DreamKind::None;
+            dreamTime = 0.0f;
+            dreamPause_ = dreamDebug ? 0.5f : randRange(2.0f, 5.0f);
+        } else if (dreamKind == DreamKind::None) {
+            dreamPause_ -= dt;
+            if (dreamPause_ <= 0.0f) {
+                dreamKind = pickDream();
+                lastDream_ = dreamKind;
+                dreamTime = 0.0f;
+            }
+        } else {
+            dreamTime += dt;
+            if (dreamTime >= DreamDuration) {
+                dreamKind = DreamKind::None;
+                dreamTime = 0.0f;
+                dreamPause_ = dreamDebug ? 1.0f : randRange(4.0f, 9.0f);
+            }
+        }
+        dreamFrame_ = dreamAt(dreamKind, dreamTime);
+        sleepTailTwitch = dreamFrame_.tailTwitch;
+        droolAmount = std::max(dreamFrame_.drool, droolAmount - dt * 2.0f);
+        groomTongue = std::max(groomTongue, dreamFrame_.tongue);
+        yawnAmount = std::max(yawnAmount, dreamFrame_.mouth);
 
         if (wakeGrumpTimer_ >= 0.0f) {
             wakeGrumpTimer_ += dt;
@@ -1973,9 +2079,12 @@ public:
             - scruff * 10.0f;
         bodySquash.target -= 0.09f * stalkAmount_;     // crouch while stalking
         headOffsetY.target += 7.0f * stalkAmount_;
+        bodySquash.target += std::sin(time * 40.0f) * 0.02f * dreamFrame_.shiver;   // nightmare shiver
         earFold.target = std::max(std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f), pluginEarFold) + sleepiness * 0.25f * (1.0f - 0.45f * classicSleepBlend) - hunt * 0.18f
             + scruff * 0.35f + anger * 0.45f + dizzy * 0.35f;
         earTwitch.target = 0.0f;
+        earTwitch.target += dreamFrame_.earTwitch;
+        earFold.target += dreamFrame_.earFold;
         earFold.target += (idlePose.earFold - earFold.target) * idlePose.amount;
         earFold.target -= 0.22f * stalkAmount_;         // ears pricked forward
 
@@ -2179,6 +2288,26 @@ private:
     Pt cursorRel_{0.0f, 0.0f};      // cursor relative to the head, canvas units (previous frame)
     float cursorDist_ = 1.0e9f;
     bool cursorValid_ = false;
+    DreamFrame dreamFrame_;
+    float dreamPause_ = 2.0f;
+    DreamKind lastDream_ = DreamKind::None;
+
+    DreamKind pickDream() const {
+        static const DreamKind kinds[] = { DreamKind::Fish, DreamKind::Mouse, DreamKind::Butterfly,
+                                           DreamKind::Yarn, DreamKind::Food, DreamKind::Vacuum };
+        static const float weights[] = { 0.22f, 0.22f, 0.18f, 0.18f, 0.12f, 0.08f };
+        for (int attempt = 0; attempt < 4; ++attempt) {          // avoid the same dream twice in a row
+            float r = randRange(0.0f, 1.0f), acc = 0.0f;
+            for (int i = 0; i < 6; ++i) {
+                acc += weights[i];
+                if (r < acc || i == 5) {
+                    if (kinds[i] != lastDream_ || attempt == 3) return kinds[i];
+                    break;
+                }
+            }
+        }
+        return DreamKind::Fish;
+    }
 
     Pt cursorCanvasPoint() const {
         return { SeatAnchor.x + bodyShiftX.value + cursorRel_.x, 124.0f + headOffsetY.value + cursorRel_.y };
