@@ -152,6 +152,51 @@ static void testDisabled() {
     }
 }
 
+// Woken from deep sleep: grumpy for its duration with three tail impacts; off when disabled.
+static int countImpacts(Sim& s, double seconds, bool* sawAnger) {
+    int impacts = 0;
+    float prevFlash = 0.0f;
+    double end = s.t() + seconds;
+    while (s.t() < end) {
+        s.step();
+        if (s.physics.tailThumpFlash > 0.5f && prevFlash <= 0.5f) ++impacts;
+        prevFlash = s.physics.tailThumpFlash;
+        if (sawAnger && s.physics.angerIntensity.value > 0.3f) *sawAnger = true;
+    }
+    return impacts;
+}
+
+static void testWakeGrump() {
+    Sim s;
+    s.input();
+    s.run(100.0);
+    CHECK(s.physics.sleepiness > 0.8f, "cat not asleep after 100 s idle (sleepiness %.2f)", s.physics.sleepiness);
+    s.input();
+    s.run(0.3);
+    CHECK(s.physics.wakeGrumpActive(), "no grump right after waking from deep sleep");
+    bool sawAnger = false;
+    int impacts = countImpacts(s, 3.0, &sawAnger);
+    CHECK(impacts == CatPhysics::WakeThumps, "%d tail impacts, expected %d", impacts, CatPhysics::WakeThumps);
+    CHECK(sawAnger, "no anger vein while grumpy");
+    CHECK(!s.physics.wakeGrumpActive(), "still grumpy 3.3 s after waking");
+
+    Sim off;
+    off.settings.wakeGrump = false;
+    off.input();
+    off.run(100.0);
+    off.input();
+    off.run(0.3);
+    CHECK(!off.physics.wakeGrumpActive(), "grump started with wakeGrump off");
+
+    Sim light;               // dozing but not deeply asleep: no grump
+    light.input();
+    light.run(50.0);
+    CHECK(light.physics.sleepiness < 0.8f, "sleepiness %.2f at 50 s", light.physics.sleepiness);
+    light.input();
+    light.run(0.3);
+    CHECK(!light.physics.wakeGrumpActive(), "grump after a light doze");
+}
+
 int main() {
     testStartsWithoutAnyInput();   // first: relies on the clock's epoch
     for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze }) {
@@ -160,7 +205,8 @@ int main() {
     }
     testRandomSchedule();
     testDisabled();
+    testWakeGrump();
     if (failures) { std::printf("idle scheduler: %d failure(s)\n", failures); return 1; }
-    std::printf("PASS: idle scheduler — launch start, per-action timing, random schedule, interrupts, toggles\n");
+    std::printf("PASS: idle scheduler — launch start, per-action timing, random schedule, interrupts, toggles, wake grump\n");
     return 0;
 }
