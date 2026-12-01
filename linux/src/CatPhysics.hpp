@@ -83,6 +83,7 @@ struct CatSettings {
     bool idleGrooming = true; // idle paw-licking / face-washing animation
     bool idleLookAround = true; // idle "heard something" glance to the side
     bool idleKnead = true; // idle kneading on the keys under the paws
+    bool idleSneeze = true; // idle sneeze
 
     bool showsKeyboardMarquee() const { return keyboardMarquee && obsCaptureMode != 2; }
     bool fullClickThrough = false;
@@ -172,6 +173,7 @@ struct CatSettings {
                 else if (k == "idleGrooming") idleGrooming = (std::stoi(v) != 0);
                 else if (k == "idleLookAround") idleLookAround = (std::stoi(v) != 0);
                 else if (k == "idleKnead") idleKnead = (std::stoi(v) != 0);
+                else if (k == "idleSneeze") idleSneeze = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "highFrameRate") highFrameRate = (std::stoi(v) != 0);
@@ -249,6 +251,7 @@ struct CatSettings {
           << "idleGrooming=" << (idleGrooming ? 1 : 0) << "\n"
           << "idleLookAround=" << (idleLookAround ? 1 : 0) << "\n"
           << "idleKnead=" << (idleKnead ? 1 : 0) << "\n"
+          << "idleSneeze=" << (idleSneeze ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
           << "highFrameRate=" << (highFrameRate ? 1 : 0) << "\n"
@@ -397,7 +400,7 @@ struct GroomFrame {
 };
 
 // Short things the cat does on its own while the user is away (see the idle scheduler in step()).
-enum class IdleAction { None, Groom, LookAround, Knead };
+enum class IdleAction { None, Groom, LookAround, Knead, Sneeze };
 
 // Head / gaze / ear / pupil pose an idle action asks for; blended over the normal pose by `amount`.
 struct IdlePose {
@@ -509,7 +512,7 @@ public:
             PhysicalKey key = kneadKey(left, press);
             Pt kp = KeyboardLayout::canvasPointForKey(key);
             float lift = (pressing && u < 0.5f) ? std::sin(u * 2.0f * pi) : 0.0f;
-            Pt target = { kp.x, kp.y - 7.0f * lift };
+            Pt target = { kp.x, kp.y - 10.0f * lift };
             Pt rest = left ? LeftPawRest : RightPawRest;
             Pt paw = { rest.x + (target.x - rest.x) * f.amount, rest.y + (target.y - rest.y) * f.amount };
             bool down = pressing && u >= 0.5f;
@@ -530,10 +533,43 @@ public:
         return p;
     }
 
+    static constexpr float SneezeDuration = 1.8f;
+    static constexpr float SneezeBurstAt = 0.75f;   // the "choo!"
+
+    // "Ah... ah... choo!": chin up and eyes squeezing, a sharp nod down, then a little head shake.
+    static IdlePose sneezePose(float t) {
+        auto ss = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+        const float pi = 3.14159265f;
+        IdlePose p;
+        if (t <= 0.0f || t >= SneezeDuration) return p;
+        p.amount = t < 0.15f ? ss(t / 0.15f) : (t > SneezeDuration - 0.4f ? ss((SneezeDuration - t) / 0.4f) : 1.0f);
+        p.gazeY = 0.10f;
+        if (t < SneezeBurstAt) {
+            float wind = ss(t / SneezeBurstAt);
+            p.headPitch = -0.30f * wind;     // chin up
+            p.eyeClose = 0.65f * wind;       // eyes squeezing
+            p.earFold = 0.05f;
+        } else {
+            float since = t - SneezeBurstAt;
+            float burst = std::exp(-since * 6.0f);
+            p.headPitch = -0.05f + 0.45f * burst;   // snaps down, then relaxes
+            p.eyeClose = 0.15f + 0.85f * burst;
+            p.earFold = 0.35f * burst;              // ears flick back
+            if (since > 0.25f && since < 0.85f) {   // shake it off
+                float u = (since - 0.25f) / 0.6f;
+                float shake = std::sin(u * 0.6f / 0.3f * 2.0f * pi) * (1.0f - u);
+                p.headYaw = 0.25f * shake;
+                p.headTilt = 0.10f * shake;
+            }
+        }
+        return p;
+    }
+
     static float idleActionDuration(IdleAction a) {
         return a == IdleAction::Groom ? GroomDuration
              : a == IdleAction::LookAround ? LookAroundDuration
-             : a == IdleAction::Knead ? KneadDuration : 0.0f;
+             : a == IdleAction::Knead ? KneadDuration
+             : a == IdleAction::Sneeze ? SneezeDuration : 0.0f;
     }
 
     // Canvas-space target for the grooming (right) paw.
@@ -712,6 +748,7 @@ public:
     IdleAction idleDebugOnly = IdleAction::None;  // KUROCAT_DEBUG_IDLE=groom|look: only this action
     bool isGrooming() const { return idleAction_ == IdleAction::Groom; }
     bool isKneading() const { return idleAction_ == IdleAction::Knead; }
+    IdleAction idleAction() const { return idleAction_; }
     float yawnTimer_ = 0.0f;
     bool isYawning_ = false;
     bool hasYawnedThisIdle_ = false;
@@ -1125,34 +1162,51 @@ public:
         }
 
         // Idle actions: while the user is away the cat now and then does one short thing on its own
-        // (groom, look around). Any input or another state interrupts it and the pose eases back.
+        // (groom, look around, knead, sneeze). Any input or another state interrupts it and the pose
+        // eases back. Unlike yawning and sleep, the idle time also counts from launch while no input
+        // has been seen yet, so a freshly started cat is not frozen until the first key press.
+        double actionIdleSec = settings.alwaysHunt ? 0.0 : (now - lastAny);
         bool idleAllowed = renderStyle == SkinRenderStyle::Standard
             && activeKeys.empty() && !isScruffDragging_ && scruffDrag.value < 0.02f
             && !gamepadConnected() && !isSkinSwapping()
             && !isCurrentlyPetting_ && petHeadIntensity < 0.05f && petBodyIntensity < 0.05f
             && huntIntensity.value < 0.10f && dizzyIntensity.value < 0.05f && angerIntensity.value < 0.10f
             && sleepiness < 0.10f && lieIntensity.value < 0.05f && !isYawning_ && musicIntensity < 0.05f;
-        if (idleSec < 5.0) {
+        if (actionIdleSec < 5.0) {
             groomDoneThisIdle_ = false;
             nextIdleActionAt_ = idleDebugFast ? 3.0f : randRange(8.0f, 16.0f);
         }
         if (idleAction_ != IdleAction::None) {
             float prevT = idleActionTimer_;
             idleActionTimer_ += dt;
-            if (!idleAllowed || idleSec < 1.0) {
+            if (!idleAllowed || actionIdleSec < 1.0) {
                 idleAction_ = IdleAction::None;            // interrupted by input or another state
             } else if (idleActionTimer_ >= idleActionDuration(idleAction_)) {
                 idleAction_ = IdleAction::None;
-                nextIdleActionAt_ = (float)idleSec + (idleDebugFast ? 3.0f : randRange(6.0f, 12.0f));
+                nextIdleActionAt_ = (float)actionIdleSec + (idleDebugFast ? 3.0f : randRange(6.0f, 12.0f));
             } else if (idleAction_ == IdleAction::LookAround
                        && prevT < LookSecondTurnAt && idleActionTimer_ >= LookSecondTurnAt) {
                 earTwitch.velocity -= lookSide_ * 5.0f;   // ear flick on the second turn
+            } else if (idleAction_ == IdleAction::Sneeze
+                       && prevT < SneezeBurstAt && idleActionTimer_ >= SneezeBurstAt) {
+                // "Choo!": jolt the body and head, flick the ears, puff a few sparkles from the nose.
+                bodySquash.velocity -= 1.2f;
+                headOffsetY.velocity += 25.0f;
+                earTwitch.velocity += 6.0f;
+                Pt nose = { SeatAnchor.x + bodyShiftX.value, 126.0f + headOffsetY.value + 14.0f };
+                for (int i = 0; i < 3; ++i) {
+                    sparkles.push_back({
+                        { nose.x + randRange(-4.0f, 4.0f), nose.y },
+                        { randRange(-26.0f, 26.0f), randRange(6.0f, 18.0f) },
+                        0.0f, 0.6f, false
+                    });
+                }
             }
         }
-        if (idleAction_ == IdleAction::None && idleAllowed && idleSec >= nextIdleActionAt_ && idleSec < 36.0) {
+        if (idleAction_ == IdleAction::None && idleAllowed && actionIdleSec >= nextIdleActionAt_ && actionIdleSec < 36.0) {
             IdleAction pick = pickIdleAction(settings);
             if (pick == IdleAction::None) {
-                nextIdleActionAt_ = (float)idleSec + 5.0f;
+                nextIdleActionAt_ = (float)actionIdleSec + 5.0f;
             } else {
                 idleAction_ = pick;
                 idleActionTimer_ = 0.0f;
@@ -1172,6 +1226,7 @@ public:
             groomEyeCloseFar = groomFrame_.eyeCloseFar;
         } else {
             if (idleAction_ == IdleAction::LookAround) idlePose = lookAroundAt(idleActionTimer_, lookSide_);
+            else if (idleAction_ == IdleAction::Sneeze) idlePose = sneezePose(idleActionTimer_);
             else if (idleAction_ == IdleAction::Knead) {
                 kneadFrame_ = kneadFrameAt(idleActionTimer_);
                 idlePose = kneadPose(kneadFrame_);
@@ -1857,17 +1912,21 @@ private:
         bool canGroom = settings.idleGrooming && (idleDebugFast || !groomDoneThisIdle_);
         bool canLook = settings.idleLookAround;
         bool canKnead = settings.idleKnead;
+        bool canSneeze = settings.idleSneeze;
         if (idleDebugOnly == IdleAction::Groom) return canGroom ? IdleAction::Groom : IdleAction::None;
         if (idleDebugOnly == IdleAction::LookAround) return canLook ? IdleAction::LookAround : IdleAction::None;
         if (idleDebugOnly == IdleAction::Knead) return canKnead ? IdleAction::Knead : IdleAction::None;
-        // Weighted pick among the enabled actions: groom 0.3, knead 0.3, look around 0.4.
-        float wG = canGroom ? 0.3f : 0.0f, wK = canKnead ? 0.3f : 0.0f, wL = canLook ? 0.4f : 0.0f;
-        float total = wG + wK + wL;
+        if (idleDebugOnly == IdleAction::Sneeze) return canSneeze ? IdleAction::Sneeze : IdleAction::None;
+        // Weighted pick among the enabled actions: groom 0.3, knead 0.3, look around 0.3, sneeze 0.1.
+        float wG = canGroom ? 0.3f : 0.0f, wK = canKnead ? 0.3f : 0.0f;
+        float wL = canLook ? 0.3f : 0.0f, wS = canSneeze ? 0.1f : 0.0f;
+        float total = wG + wK + wL + wS;
         if (total <= 0.0f) return IdleAction::None;
         float r = randRange(0.0f, total);
         if (r < wG) return IdleAction::Groom;
         if (r < wG + wK) return IdleAction::Knead;
-        return IdleAction::LookAround;
+        if (r < wG + wK + wL) return IdleAction::LookAround;
+        return IdleAction::Sneeze;
     }
     PhysicalKey recentLeftKey_ = PhysicalKey::None;
     double recentLeftTime_ = 0.0;

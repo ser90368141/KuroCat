@@ -35,10 +35,16 @@
 #endif
 #include "KeyMap.hpp"
 
+// Offline tests advance the clock through this offset instead of sleeping; always 0 in the app.
+inline double& nowSecondsOffset() {
+    static double offset = 0.0;
+    return offset;
+}
+
 inline double nowSeconds() {
     static const auto start = std::chrono::steady_clock::now();
     auto cur = std::chrono::steady_clock::now();
-    return std::chrono::duration<double>(cur - start).count();
+    return std::chrono::duration<double>(cur - start).count() + nowSecondsOffset();
 }
 
 /// Dual-layer full-state Linux keyboard & mouse input engine (works on Ubuntu, Debian,
