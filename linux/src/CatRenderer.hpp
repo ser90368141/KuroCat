@@ -3851,7 +3851,7 @@ private:
         cairo_clip(cr);
 
         // Clip the opening before drawing; never repaint the face through the oval.
-        double closure = std::clamp(std::max((double)physics.effectiveEyeClosure(), scruffStartle * 0.44), 0.0, 1.0);
+        double closure = std::clamp(std::max((double)physics.eyeClosure(isLeft), scruffStartle * 0.44), 0.0, 1.0);
         if (closure >= 1.0) {
             cairo_restore(cr);
             cairo_restore(cr);

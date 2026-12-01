@@ -18,7 +18,8 @@ static void drawFrame(cairo_t* cr, float t, const CatSettings& settings, const S
     p.tailPhase = 0.9f;
     p.groomAmount = f.amount;
     p.groomTongue = f.tongue;
-    p.groomEyeClose = f.eyeClose;
+    p.groomEyeCloseNear = f.eyeCloseNear;
+    p.groomEyeCloseFar = f.eyeCloseFar;
     p.rightPawGrooming = f.pawLift > 0.001f;
     Pt paw = p.groomPawTarget(f);
     p.rightPaw.x.value = paw.x;

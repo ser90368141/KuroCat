@@ -385,7 +385,8 @@ struct GroomFrame {
     float pawLift = 0.0f;  // 0 = paw at rest, 1 = paw at the face
     float wipe = 0.0f;     // 0 = paw under the chin, 1 = paw up on the cheek
     float tongue = 0.0f;   // tongue out
-    float eyeClose = 0.0f; // eyelid closure
+    float eyeCloseNear = 0.0f; // eyelid closure of the eye being washed (right, paw side)
+    float eyeCloseFar = 0.0f;  // eyelid closure of the other eye
     float headYaw = 0.0f, headPitch = 0.0f, headTilt = 0.0f; // target head pose at amount = 1
 };
 
@@ -407,10 +408,13 @@ public:
             float u = std::fmod(t - 2.8f, 0.9f) / 0.9f;
             f.wipe = std::max(0.0f, std::sin(u * pi));
         }
-        f.eyeClose  = f.amount * (0.55f + 0.40f * f.wipe);
-        f.headPitch = 0.40f - 0.25f * f.wipe;   // look down at the paw, lift a bit while wiping
-        f.headYaw   = 0.18f + 0.12f * f.wipe;   // turn towards the right paw
-        f.headTilt  = 0.06f + 0.12f * f.wipe;   // lean the cheek into the paw
+        // Only the washed eye squeezes shut under the paw; the other one opens up while wiping.
+        f.eyeCloseNear = f.amount * std::min(1.0f, 0.55f + 0.60f * f.wipe);
+        f.eyeCloseFar  = f.amount * (0.55f - 0.35f * f.wipe);
+        // Head moves in time with the paw: a small nod per lick, a lean into every wipe stroke.
+        f.headPitch = 0.40f + 0.06f * f.tongue - 0.25f * f.wipe;
+        f.headYaw   = 0.18f + 0.04f * f.wipe;
+        f.headTilt  = 0.04f + 0.26f * f.wipe;
         return f;
     }
 
@@ -584,7 +588,8 @@ public:
     bool rightPawGrooming = false;  // right paw belongs to grooming: drawn in front of the face
     float groomAmount = 0.0f;
     float groomTongue = 0.0f;
-    float groomEyeClose = 0.0f;
+    float groomEyeCloseNear = 0.0f; // right eye (paw side)
+    float groomEyeCloseFar = 0.0f;  // left eye
     bool groomDebugFast = false;    // KUROCAT_DEBUG_GROOM: start after 3 s idle and repeat
     float yawnTimer_ = 0.0f;
     bool isYawning_ = false;
@@ -642,7 +647,12 @@ public:
         if (pwClose || (pluginPrivacyCover && pluginPrivacyStyle == 3)) return 1.0f;
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
         float sleepClose = std::max(sleepiness * 0.92f, yawnAmount * 0.96f);
-        return std::min(1.0f, std::max({blinkProgress_, petClose, sleepClose, groomEyeClose}));
+        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, sleepClose)));
+    }
+
+    // Per-eye closure: idle grooming shuts only the eye the paw is washing.
+    float eyeClosure(bool isLeft) const {
+        return std::min(1.0f, std::max(effectiveEyeClosure(), isLeft ? groomEyeCloseFar : groomEyeCloseNear));
     }
 
     bool isHappyClosedEyes() const {
@@ -1023,11 +1033,13 @@ public:
             groomFrame_ = groomFrameAt(groomTimer_);
             groomAmount = groomFrame_.amount;
             groomTongue = groomFrame_.tongue;
-            groomEyeClose = groomFrame_.eyeClose;
+            groomEyeCloseNear = groomFrame_.eyeCloseNear;
+            groomEyeCloseFar = groomFrame_.eyeCloseFar;
         } else {
             groomAmount = std::max(0.0f, groomAmount - dt * 5.0f);
             groomTongue = std::max(0.0f, groomTongue - dt * 8.0f);
-            groomEyeClose = std::max(0.0f, groomEyeClose - dt * 5.0f);
+            groomEyeCloseNear = std::max(0.0f, groomEyeCloseNear - dt * 5.0f);
+            groomEyeCloseFar = std::max(0.0f, groomEyeCloseFar - dt * 5.0f);
         }
 
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
