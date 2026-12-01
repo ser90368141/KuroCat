@@ -546,23 +546,31 @@ public:
         p.gazeY = 0.10f;
         if (t < SneezeBurstAt) {
             float wind = ss(t / SneezeBurstAt);
-            p.headPitch = -0.30f * wind;     // chin up
-            p.eyeClose = 0.65f * wind;       // eyes squeezing
+            p.headPitch = -0.60f * wind;     // chin up
+            p.eyeClose = 0.80f * wind;       // eyes squeezing
             p.earFold = 0.05f;
         } else {
             float since = t - SneezeBurstAt;
-            float burst = std::exp(-since * 6.0f);
-            p.headPitch = -0.05f + 0.45f * burst;   // snaps down, then relaxes
+            const float hold = 0.18f;               // eyes shut tight right after the "choo"
+            float burst = since < hold ? 1.0f : std::exp(-(since - hold) * 5.0f);
+            p.headPitch = -0.05f + 0.70f * burst;   // snaps down, then relaxes
             p.eyeClose = 0.15f + 0.85f * burst;
-            p.earFold = 0.35f * burst;              // ears flick back
-            if (since > 0.25f && since < 0.85f) {   // shake it off
-                float u = (since - 0.25f) / 0.6f;
-                float shake = std::sin(u * 0.6f / 0.3f * 2.0f * pi) * (1.0f - u);
-                p.headYaw = 0.25f * shake;
-                p.headTilt = 0.10f * shake;
+            p.earFold = 0.40f * burst;              // ears flick back
+            if (since > 0.30f && since < 0.95f) {   // shake it off
+                float u = (since - 0.30f) / 0.65f;
+                float shake = std::sin(u * 0.65f / 0.3f * 2.0f * pi) * (1.0f - u);
+                p.headYaw = 0.40f * shake;
+                p.headTilt = 0.14f * shake;
             }
         }
         return p;
+    }
+
+    // Mouth opening ("ah... ah...") during the sneeze build-up, drawn with the yawn mouth.
+    static float sneezeMouth(float t) {
+        if (t <= 0.0f || t >= SneezeBurstAt) return 0.0f;
+        float u = std::clamp(t / SneezeBurstAt, 0.0f, 1.0f);
+        return 0.40f * u * u * (3.0f - 2.0f * u);
     }
 
     static float idleActionDuration(IdleAction a) {
@@ -1191,7 +1199,7 @@ public:
                        && prevT < SneezeBurstAt && idleActionTimer_ >= SneezeBurstAt) {
                 // "Choo!": jolt the body and head, flick the ears, puff a few sparkles from the nose.
                 bodySquash.velocity -= 1.2f;
-                headOffsetY.velocity += 25.0f;
+                headOffsetY.velocity += 70.0f;
                 earTwitch.velocity += 6.0f;
                 Pt nose = { SeatAnchor.x + bodyShiftX.value, 126.0f + headOffsetY.value + 14.0f };
                 for (int i = 0; i < 3; ++i) {
@@ -1226,7 +1234,10 @@ public:
             groomEyeCloseFar = groomFrame_.eyeCloseFar;
         } else {
             if (idleAction_ == IdleAction::LookAround) idlePose = lookAroundAt(idleActionTimer_, lookSide_);
-            else if (idleAction_ == IdleAction::Sneeze) idlePose = sneezePose(idleActionTimer_);
+            else if (idleAction_ == IdleAction::Sneeze) {
+                idlePose = sneezePose(idleActionTimer_);
+                yawnAmount = std::max(yawnAmount, sneezeMouth(idleActionTimer_));
+            }
             else if (idleAction_ == IdleAction::Knead) {
                 kneadFrame_ = kneadFrameAt(idleActionTimer_);
                 idlePose = kneadPose(kneadFrame_);

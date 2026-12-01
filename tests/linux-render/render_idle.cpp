@@ -77,6 +77,7 @@ static void setupSneeze(CatPhysics& p, float t) {
     p.headTilt.value = pose.headTilt * pose.amount;
     p.eyeGaze.y.value = pose.gazeY * pose.amount;
     p.earFold.value = pose.earFold * pose.amount;
+    p.yawnAmount = CatPhysics::sneezeMouth(t);
 }
 
 static void drawFrame(cairo_t* cr, float t, FrameSetup setup, const CatSettings& settings, const SkinSpec& skin) {
