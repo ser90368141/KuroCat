@@ -81,6 +81,7 @@ struct CatSettings {
     bool petInteraction = true;
     bool alwaysHunt = false;
     bool idleGrooming = true; // idle paw-licking / face-washing animation
+    bool idleLookAround = true; // idle "heard something" glance to the side
 
     bool showsKeyboardMarquee() const { return keyboardMarquee && obsCaptureMode != 2; }
     bool fullClickThrough = false;
@@ -168,6 +169,7 @@ struct CatSettings {
                 else if (k == "petInteraction") petInteraction = (std::stoi(v) != 0);
                 else if (k == "alwaysHunt") alwaysHunt = (std::stoi(v) != 0);
                 else if (k == "idleGrooming") idleGrooming = (std::stoi(v) != 0);
+                else if (k == "idleLookAround") idleLookAround = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "highFrameRate") highFrameRate = (std::stoi(v) != 0);
@@ -243,6 +245,7 @@ struct CatSettings {
           << "petInteraction=" << (petInteraction ? 1 : 0) << "\n"
           << "alwaysHunt=" << (alwaysHunt ? 1 : 0) << "\n"
           << "idleGrooming=" << (idleGrooming ? 1 : 0) << "\n"
+          << "idleLookAround=" << (idleLookAround ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
           << "highFrameRate=" << (highFrameRate ? 1 : 0) << "\n"
