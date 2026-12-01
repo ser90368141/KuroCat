@@ -2,9 +2,11 @@
 //   g++ -std=c++17 -O2 -DKUROCAT_SKINSPEC -I linux/src tests/linux-render/render_idle.cpp
 //       $(pkg-config --cflags --libs gtk+-3.0 cairo) -o render_idle
 //   ./render_idle OUT_DIR   -> groom-black.png, groom-orangeWhite.png,
-//                              look-black.png, look-orangeWhite.png
+//                              look-black.png, look-orangeWhite.png,
+//                              knead-black.png, knead-orangeWhite.png
 // Each sheet is 7 columns of 360 x 320 cells showing t = 0.0 .. in 0.2 s steps:
-// groom sheets 27 frames (t = 0.0 .. 5.2), look-around sheets 14 frames (t = 0.0 .. 2.6).
+// groom sheets 27 frames (t = 0.0 .. 5.2), look-around sheets 14 frames (t = 0.0 .. 2.6),
+// knead sheets 23 frames (t = 0.0 .. 4.4).
 #include <cstdio>
 #include <string>
 #include "CatRenderer.hpp"
@@ -13,6 +15,7 @@ static constexpr int kCellW = 360, kCellH = 320;
 static constexpr int kCols = 7;
 static constexpr int kGroomFrames = 27;
 static constexpr int kLookFrames = 14;
+static constexpr int kKneadFrames = 23;
 
 // Sets the per-frame state of `p` for time `t`; the common fields are already filled in.
 using FrameSetup = void (*)(CatPhysics& p, float t);
@@ -44,6 +47,24 @@ static void setupLookAround(CatPhysics& p, float t) {
     p.eyeGaze.y.value = pose.gazeY * pose.amount;
     p.earFold.value = pose.earFold * pose.amount;
     p.pupilScale.value = 1.0f + (pose.pupil - 1.0f) * pose.amount;
+}
+
+static void setupKnead(CatPhysics& p, float t) {
+    KneadFrame f = CatPhysics::kneadFrameAt(t);
+    IdlePose pose = CatPhysics::kneadPose(f);
+    p.idlePose = pose;
+    p.headPitch.value = pose.headPitch * pose.amount;
+    p.eyeGaze.x.value = pose.gazeX * pose.amount;
+    p.eyeGaze.y.value = pose.gazeY * pose.amount;
+    p.earFold.value = pose.earFold * pose.amount;
+    p.headOffsetY.value = 3.5f * pose.amount;   // typing-pose head drop
+    p.leftPaw.x.value = f.leftPaw.x;
+    p.leftPaw.y.value = f.leftPaw.y;
+    p.rightPaw.x.value = f.rightPaw.x;
+    p.rightPaw.y.value = f.rightPaw.y;
+    p.leftPawTyping = p.rightPawTyping = pose.amount > 0.01f;
+    if (f.leftKey != PhysicalKey::None) p.keyGlow[f.leftKey] = 1.0f;
+    if (f.rightKey != PhysicalKey::None) p.keyGlow[f.rightKey] = 1.0f;
 }
 
 static void drawFrame(cairo_t* cr, float t, FrameSetup setup, const CatSettings& settings, const SkinSpec& skin) {
@@ -100,13 +121,15 @@ int main(int argc, char** argv) {
     settings.eyeTheme = EyeColorTheme::NeonChartreuse;
     if (!renderSheet(out + "/groom-black.png", kGroomFrames, setupGroom, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
     if (!renderSheet(out + "/look-black.png", kLookFrames, setupLookAround, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
+    if (!renderSheet(out + "/knead-black.png", kKneadFrames, setupKnead, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
 
     settings.coatTheme = CatCoatTheme::OrangeWhite;
     settings.eyeTheme = EyeColorTheme::ReferenceHazel;
     if (!renderSheet(out + "/groom-orangeWhite.png", kGroomFrames, setupGroom, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
     if (!renderSheet(out + "/look-orangeWhite.png", kLookFrames, setupLookAround, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
+    if (!renderSheet(out + "/knead-orangeWhite.png", kKneadFrames, setupKnead, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
 
-    std::printf("rendered groom (%d frames) and look-around (%d frames) sheets into %s\n",
-                kGroomFrames, kLookFrames, out.c_str());
+    std::printf("rendered groom (%d frames), look-around (%d frames) and knead (%d frames) sheets into %s\n",
+                kGroomFrames, kLookFrames, kKneadFrames, out.c_str());
     return 0;
 }
