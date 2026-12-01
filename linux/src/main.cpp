@@ -148,6 +148,7 @@ struct LinuxApp {
     GtkWidget* setAngerChk = nullptr;
     GtkWidget* setPetChk = nullptr;
     GtkWidget* setGroomChk = nullptr;
+    GtkWidget* setKneadChk = nullptr;
     GtkWidget* setLookChk = nullptr;
     GtkWidget* setKeySoundCombo = nullptr;
     GtkWidget* setKeySoundVolume = nullptr;
@@ -2445,6 +2446,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
     setChk(app.setAngerChk, app.settings.enableAnger);
     setChk(app.setPetChk, app.settings.petInteraction);
     setChk(app.setGroomChk, app.settings.idleGrooming);
+    setChk(app.setKneadChk, app.settings.idleKnead);
     setChk(app.setLookChk, app.settings.idleLookAround);
     if (app.setTypingLimbCombo) {
         int limbIdx = (app.settings.footEasterEgg && app.settings.tailEasterEgg) ? 0
@@ -2565,7 +2567,7 @@ static void showSettingsWindow() {
         for (int i = 0; i < kuro_outline::kPresetCount; ++i) g_app->setOutlinePresetBtns[i] = nullptr;
         g_app->setGamepadCombo = nullptr;
         g_app->setKeyBadgesChk = g_app->setMouseBadgesChk = g_app->setLegendsChk = g_app->setSkinSwapChk = nullptr;
-        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = g_app->setLookChk = g_app->setGroomChk = nullptr;
+        g_app->setTypingLimbCombo = g_app->setDragAnimChk = g_app->setAngerChk = g_app->setPetChk = g_app->setLookChk = g_app->setKneadChk = g_app->setGroomChk = nullptr;
         g_app->setLevelKeyboardChk = nullptr;
         g_app->setKeySoundCombo = g_app->setKeySoundVolume = g_app->setPurrCombo = nullptr;
         g_app->setTabletCombo = g_app->setTopmostChk = g_app->setAutohideChk = g_app->setAutoHeadphonesChk = g_app->setClickThroughChk = nullptr;
@@ -3354,6 +3356,13 @@ static void showSettingsWindow() {
             g_app->settings.save();
         }), nullptr);
         gtk_grid_attach(GTK_GRID(dg), app.setGroomChk, 0, dr++, 3, 1);
+        app.setKneadChk = gtk_check_button_new_with_label(tr("闲时在键盘上踩奶", "Idle Kneading", "Месит клавиатуру без дела"));
+        g_signal_connect(app.setKneadChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
+            if (g_app->settingsUpdating) return;
+            g_app->settings.idleKnead = gtk_toggle_button_get_active(b);
+            g_app->settings.save();
+        }), nullptr);
+        gtk_grid_attach(GTK_GRID(dg), app.setKneadChk, 0, dr++, 3, 1);
         app.setLookChk = gtk_check_button_new_with_label(tr("闲时东张西望", "Idle Look-Around", "Оглядывается без дела"));
         g_signal_connect(app.setLookChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
@@ -5469,6 +5478,7 @@ int main(int argc, char** argv) {
         app.physics.idleDebugFast = true;
         if (std::strcmp(idleDebug, "groom") == 0) app.physics.idleDebugOnly = IdleAction::Groom;
         else if (std::strcmp(idleDebug, "look") == 0) app.physics.idleDebugOnly = IdleAction::LookAround;
+        else if (std::strcmp(idleDebug, "knead") == 0) app.physics.idleDebugOnly = IdleAction::Knead;
     }
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.keySoundVolume);
