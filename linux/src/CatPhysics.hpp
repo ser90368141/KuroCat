@@ -82,6 +82,7 @@ struct CatSettings {
     bool alwaysHunt = false;
     bool idleGrooming = true; // idle paw-licking / face-washing animation
     bool idleLookAround = true; // idle "heard something" glance to the side
+    bool idleKnead = true; // idle kneading on the keys under the paws
 
     bool showsKeyboardMarquee() const { return keyboardMarquee && obsCaptureMode != 2; }
     bool fullClickThrough = false;
@@ -170,6 +171,7 @@ struct CatSettings {
                 else if (k == "alwaysHunt") alwaysHunt = (std::stoi(v) != 0);
                 else if (k == "idleGrooming") idleGrooming = (std::stoi(v) != 0);
                 else if (k == "idleLookAround") idleLookAround = (std::stoi(v) != 0);
+                else if (k == "idleKnead") idleKnead = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "highFrameRate") highFrameRate = (std::stoi(v) != 0);
@@ -246,6 +248,7 @@ struct CatSettings {
           << "alwaysHunt=" << (alwaysHunt ? 1 : 0) << "\n"
           << "idleGrooming=" << (idleGrooming ? 1 : 0) << "\n"
           << "idleLookAround=" << (idleLookAround ? 1 : 0) << "\n"
+          << "idleKnead=" << (idleKnead ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
           << "highFrameRate=" << (highFrameRate ? 1 : 0) << "\n"
@@ -394,7 +397,7 @@ struct GroomFrame {
 };
 
 // Short things the cat does on its own while the user is away (see the idle scheduler in step()).
-enum class IdleAction { None, Groom, LookAround };
+enum class IdleAction { None, Groom, LookAround, Knead };
 
 // Head / gaze / ear / pupil pose an idle action asks for; blended over the normal pose by `amount`.
 struct IdlePose {
@@ -403,6 +406,16 @@ struct IdlePose {
     float gazeX = 0.0f, gazeY = 0.0f;
     float earFold = 0.0f;  // < 0 perks the ears up
     float pupil = 1.0f;
+    float eyeClose = 0.0f; // both eyes (content squint)
+};
+
+// One sample of the idle-kneading timeline (paw targets already blended with the rest pose).
+struct KneadFrame {
+    float amount = 0.0f;
+    Pt leftPaw{0.0f, 0.0f}, rightPaw{0.0f, 0.0f};
+    PhysicalKey leftKey = PhysicalKey::None, rightKey = PhysicalKey::None; // key under a paw that is down
+    int rightPress = -1;   // index of the right paw's current press while it is down, else -1
+    float nod = 0.0f;      // -1..1 head nod in time with the presses
 };
 
 class CatPhysics {
@@ -463,8 +476,64 @@ public:
         return p;
     }
 
+    static constexpr float KneadDuration = 4.4f;
+    static constexpr float KneadPeriod = 0.9f;    // one press cycle per paw; paws are half a cycle apart
+
+    // Keys right under the paws (the deck faces the cat, so they read mirrored).
+    static PhysicalKey kneadKey(bool left, int press) {
+        static const PhysicalKey L[] = { PhysicalKey::Comma, PhysicalKey::RightCommand, PhysicalKey::Period, PhysicalKey::RightCommand };
+        static const PhysicalKey R[] = { PhysicalKey::Space, PhysicalKey::B, PhysicalKey::Space, PhysicalKey::N };
+        return left ? L[press & 3] : R[press & 3];
+    }
+
+    // Kneading: paws take turns lifting a little and pressing down on a key, then holding it.
+    static KneadFrame kneadFrameAt(float t) {
+        auto ss = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+        const float pi = 3.14159265f;
+        KneadFrame f;
+        f.leftPaw = LeftPawRest;
+        f.rightPaw = RightPawRest;
+        if (t <= 0.0f || t >= KneadDuration) return f;
+        f.amount = t < 0.3f ? ss(t / 0.3f) : (t > KneadDuration - 0.5f ? ss((KneadDuration - t) / 0.5f) : 1.0f);
+        float active = t - 0.3f;                          // presses start after the fade-in
+        float stopAt = KneadDuration - 0.3f - 0.8f;       // and stop before the fade-out
+        for (int side = 0; side < 2; ++side) {
+            bool left = side == 0;
+            float offset = left ? 0.0f : KneadPeriod * 0.5f;
+            float local = active - offset;
+            float endLocal = stopAt - offset;
+            bool pressing = local >= 0.0f && local < endLocal;
+            float lc = std::clamp(local, 0.0f, std::max(0.0f, endLocal - 0.001f));
+            int press = (int)(lc / KneadPeriod);
+            float u = lc / KneadPeriod - (float)press;    // 0..1 inside this paw's cycle
+            PhysicalKey key = kneadKey(left, press);
+            Pt kp = KeyboardLayout::canvasPointForKey(key);
+            float lift = (pressing && u < 0.5f) ? std::sin(u * 2.0f * pi) : 0.0f;
+            Pt target = { kp.x, kp.y - 7.0f * lift };
+            Pt rest = left ? LeftPawRest : RightPawRest;
+            Pt paw = { rest.x + (target.x - rest.x) * f.amount, rest.y + (target.y - rest.y) * f.amount };
+            bool down = pressing && u >= 0.5f;
+            if (left) { f.leftPaw = paw; f.leftKey = down ? key : PhysicalKey::None; }
+            else { f.rightPaw = paw; f.rightKey = down ? key : PhysicalKey::None; f.rightPress = down ? press : -1; }
+        }
+        f.nod = std::sin(active * 2.0f * pi / (KneadPeriod * 0.5f));
+        return f;
+    }
+
+    static IdlePose kneadPose(const KneadFrame& f) {
+        IdlePose p;
+        p.amount = f.amount;
+        p.headPitch = 0.28f + 0.05f * f.nod;   // looking down at the keys, nodding with each press
+        p.gazeX = 0.0f; p.gazeY = 0.70f;
+        p.earFold = 0.08f;                    // relaxed
+        p.eyeClose = 0.45f;                   // content squint
+        return p;
+    }
+
     static float idleActionDuration(IdleAction a) {
-        return a == IdleAction::Groom ? GroomDuration : a == IdleAction::LookAround ? LookAroundDuration : 0.0f;
+        return a == IdleAction::Groom ? GroomDuration
+             : a == IdleAction::LookAround ? LookAroundDuration
+             : a == IdleAction::Knead ? KneadDuration : 0.0f;
     }
 
     // Canvas-space target for the grooming (right) paw.
@@ -642,6 +711,7 @@ public:
     bool idleDebugFast = false;     // KUROCAT_DEBUG_IDLE: first action after 3 s idle, then every 3 s
     IdleAction idleDebugOnly = IdleAction::None;  // KUROCAT_DEBUG_IDLE=groom|look: only this action
     bool isGrooming() const { return idleAction_ == IdleAction::Groom; }
+    bool isKneading() const { return idleAction_ == IdleAction::Knead; }
     float yawnTimer_ = 0.0f;
     bool isYawning_ = false;
     bool hasYawnedThisIdle_ = false;
@@ -703,7 +773,8 @@ public:
 
     // Per-eye closure: idle grooming shuts only the eye the paw is washing.
     float eyeClosure(bool isLeft) const {
-        return std::min(1.0f, std::max(effectiveEyeClosure(), isLeft ? groomEyeCloseFar : groomEyeCloseNear));
+        return std::min(1.0f, std::max({effectiveEyeClosure(), isLeft ? groomEyeCloseFar : groomEyeCloseNear,
+                                        idlePose.eyeClose * idlePose.amount}));
     }
 
     bool isHappyClosedEyes() const {
@@ -1086,6 +1157,7 @@ public:
                 idleAction_ = pick;
                 idleActionTimer_ = 0.0f;
                 if (pick == IdleAction::Groom) groomDoneThisIdle_ = true;
+                if (pick == IdleAction::Knead) kneadSparkPress_ = -1;
                 if (pick == IdleAction::LookAround) {
                     lookSide_ = randRange(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f;
                     earTwitch.velocity += lookSide_ * 5.0f;   // ear flick on the first turn
@@ -1100,6 +1172,24 @@ public:
             groomEyeCloseFar = groomFrame_.eyeCloseFar;
         } else {
             if (idleAction_ == IdleAction::LookAround) idlePose = lookAroundAt(idleActionTimer_, lookSide_);
+            else if (idleAction_ == IdleAction::Knead) {
+                kneadFrame_ = kneadFrameAt(idleActionTimer_);
+                idlePose = kneadPose(kneadFrame_);
+                // Keys under a pressing paw stay sunk and lit (visual only: no key events, no stats).
+                if (kneadFrame_.leftKey != PhysicalKey::None) keyGlow[kneadFrame_.leftKey] = 1.0f;
+                if (kneadFrame_.rightKey != PhysicalKey::None) keyGlow[kneadFrame_.rightKey] = 1.0f;
+                // A purr sparkle on every second press of the right paw.
+                if (kneadFrame_.rightPress >= 0 && kneadFrame_.rightPress != kneadSparkPress_) {
+                    kneadSparkPress_ = kneadFrame_.rightPress;
+                    if (kneadSparkPress_ % 2 == 0) {
+                        sparkles.push_back({
+                            { SeatAnchor.x + randRange(-30.0f, 30.0f), 92.0f + randRange(-10.0f, 10.0f) },
+                            { randRange(-8.0f, 8.0f), -22.0f },
+                            0.0f, 0.9f, false
+                        });
+                    }
+                }
+            }
             else idlePose.amount = std::max(0.0f, idlePose.amount - dt * 5.0f);   // ease back, keep the last pose
             groomTongue = std::max(0.0f, groomTongue - dt * 8.0f);
             groomEyeCloseNear = std::max(0.0f, groomEyeCloseNear - dt * 5.0f);
@@ -1456,6 +1546,10 @@ public:
                 leftPaw.setTarget(KeyboardLayout::canvasPointForKey(leftKey));
                 leftPawTyping = true;
                 leftPawOnMouse = false;
+            } else if (isKneading()) {
+                leftPaw.setTarget(kneadFrame_.leftPaw);
+                leftPawTyping = true;
+                leftPawOnMouse = false;
             } else if (mouseRecent && sleepiness < 0.3f) {
                 if (isTabletActive) {
                     Pt nib = tabletNib.point();
@@ -1485,6 +1579,10 @@ public:
                 rightPaw.setTarget(groomPawTarget(groomFrame_));
                 rightPawTyping = false;
                 rightPawGrooming = true;
+            } else if (isKneading()) {
+                rightPaw.setTarget(kneadFrame_.rightPaw);
+                rightPawTyping = true;
+                rightPawGrooming = false;
             } else {
                 rightPaw.setTarget(RightPawRest);
                 rightPawTyping = false;
@@ -1752,16 +1850,24 @@ private:
     bool groomDoneThisIdle_ = false;
     float lookSide_ = 1.0f;
     GroomFrame groomFrame_;
+    KneadFrame kneadFrame_;
+    int kneadSparkPress_ = -1;
 
     IdleAction pickIdleAction(const CatSettings& settings) const {
         bool canGroom = settings.idleGrooming && (idleDebugFast || !groomDoneThisIdle_);
         bool canLook = settings.idleLookAround;
+        bool canKnead = settings.idleKnead;
         if (idleDebugOnly == IdleAction::Groom) return canGroom ? IdleAction::Groom : IdleAction::None;
         if (idleDebugOnly == IdleAction::LookAround) return canLook ? IdleAction::LookAround : IdleAction::None;
-        if (canGroom && canLook) return randRange(0.0f, 1.0f) < 0.35f ? IdleAction::Groom : IdleAction::LookAround;
-        if (canGroom) return IdleAction::Groom;
-        if (canLook) return IdleAction::LookAround;
-        return IdleAction::None;
+        if (idleDebugOnly == IdleAction::Knead) return canKnead ? IdleAction::Knead : IdleAction::None;
+        // Weighted pick among the enabled actions: groom 0.3, knead 0.3, look around 0.4.
+        float wG = canGroom ? 0.3f : 0.0f, wK = canKnead ? 0.3f : 0.0f, wL = canLook ? 0.4f : 0.0f;
+        float total = wG + wK + wL;
+        if (total <= 0.0f) return IdleAction::None;
+        float r = randRange(0.0f, total);
+        if (r < wG) return IdleAction::Groom;
+        if (r < wG + wK) return IdleAction::Knead;
+        return IdleAction::LookAround;
     }
     PhysicalKey recentLeftKey_ = PhysicalKey::None;
     double recentLeftTime_ = 0.0;
