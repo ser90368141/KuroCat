@@ -5000,12 +5000,12 @@ private:
         double grow = 1.0 - f;                       // the marks fly outward as they fade
         cairo_save(cr);
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_line_width(cr, 1.8);
+        cairo_set_line_width(cr, 2.4);
         cairo_set_source_rgba(cr, 1.0, 0.86, 0.22, 0.95 * f);
         const double angles[3] = { -2.6, -1.57, -0.55 };   // up-left, up, up-right
         cairo_new_path(cr);
         for (double a : angles) {
-            double r0 = 6.0 + grow * 6.0, r1 = r0 + 5.0;
+            double r0 = 6.0 + grow * 7.0, r1 = r0 + 8.0;
             cairo_move_to(cr, x + std::cos(a) * r0, y + std::sin(a) * r0);
             cairo_line_to(cr, x + std::cos(a) * r1, y + std::sin(a) * r1);
         }
