@@ -84,6 +84,7 @@ struct CatSettings {
     bool idleLookAround = true; // idle "heard something" glance to the side
     bool idleKnead = true; // idle kneading on the keys under the paws
     bool idleSneeze = true; // idle sneeze
+    bool wakeGrump = true; // grumpy tail thumping when woken from deep sleep
 
     bool showsKeyboardMarquee() const { return keyboardMarquee && obsCaptureMode != 2; }
     bool fullClickThrough = false;
@@ -174,6 +175,7 @@ struct CatSettings {
                 else if (k == "idleLookAround") idleLookAround = (std::stoi(v) != 0);
                 else if (k == "idleKnead") idleKnead = (std::stoi(v) != 0);
                 else if (k == "idleSneeze") idleSneeze = (std::stoi(v) != 0);
+                else if (k == "wakeGrump") wakeGrump = (std::stoi(v) != 0);
                 else if (k == "fullClickThrough") fullClickThrough = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "highFrameRate") highFrameRate = (std::stoi(v) != 0);
@@ -252,6 +254,7 @@ struct CatSettings {
           << "idleLookAround=" << (idleLookAround ? 1 : 0) << "\n"
           << "idleKnead=" << (idleKnead ? 1 : 0) << "\n"
           << "idleSneeze=" << (idleSneeze ? 1 : 0) << "\n"
+          << "wakeGrump=" << (wakeGrump ? 1 : 0) << "\n"
           << "fullClickThrough=" << (fullClickThrough ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
           << "highFrameRate=" << (highFrameRate ? 1 : 0) << "\n"
@@ -421,6 +424,14 @@ struct KneadFrame {
     float nod = 0.0f;      // -1..1 head nod in time with the presses
 };
 
+// One sample of the wake-up grump: pose, tail-flick target and impact flash of the tail thumps.
+struct WakeGrumpFrame {
+    IdlePose pose;
+    Pt tail{0.0f, 0.0f};   // tailFlick target (canvas px; +y = down onto the table)
+    int slam = -1;         // index of the thump whose downward slam is under way, else -1
+    float flash = 0.0f;    // 1 at a tail impact, fading out
+};
+
 class CatPhysics {
 public:
     static constexpr float GroomDuration = 5.2f;
@@ -571,6 +582,39 @@ public:
         if (t <= 0.0f || t >= SneezeBurstAt) return 0.0f;
         float u = std::clamp(t / SneezeBurstAt, 0.0f, 1.0f);
         return 0.40f * u * u * (3.0f - 2.0f * u);
+    }
+
+    static constexpr float WakeGrumpDuration = 2.8f;
+    static constexpr float WakeThumpStart = 0.25f;   // first thump
+    static constexpr float WakeThumpPeriod = 0.75f;  // raise, slam, rest
+    static constexpr int WakeThumps = 3;
+
+    // Woken from deep sleep: ears flat, glaring, and the tail thumps the table three times.
+    static WakeGrumpFrame wakeGrumpAt(float t) {
+        auto ss = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+        WakeGrumpFrame g;
+        if (t <= 0.0f || t >= WakeGrumpDuration) return g;
+        g.pose.amount = t < 0.15f ? ss(t / 0.15f) : (t > WakeGrumpDuration - 0.4f ? ss((WakeGrumpDuration - t) / 0.4f) : 1.0f);
+        g.pose.headPitch = 0.12f;    // head down a little: sulking
+        g.pose.gazeX = 0.0f;         // glaring straight out
+        g.pose.gazeY = 0.0f;
+        g.pose.earFold = 0.55f;      // ears flattened back
+        g.pose.eyeClose = 0.40f;     // narrowed eyes
+        g.pose.pupil = 0.80f;        // slit pupils
+        float local = t - WakeThumpStart;
+        int k = local >= 0.0f ? (int)(local / WakeThumpPeriod) : -1;
+        if (k >= 0 && k < WakeThumps) {
+            float u = local / WakeThumpPeriod - (float)k;    // 0..1 inside this thump
+            if (u < 0.6f) {
+                g.tail = { -4.0f, -30.0f };                  // tail lifted high
+            } else {
+                g.tail = { 8.0f, 40.0f };                    // slammed down onto the table
+                g.slam = k;
+                float sinceImpact = (u - 0.72f) * WakeThumpPeriod;
+                if (sinceImpact >= 0.0f) g.flash = std::max(0.0f, 1.0f - sinceImpact / 0.25f);
+            }
+        }
+        return g;
     }
 
     static float idleActionDuration(IdleAction a) {
@@ -757,6 +801,9 @@ public:
     bool isGrooming() const { return idleAction_ == IdleAction::Groom; }
     bool isKneading() const { return idleAction_ == IdleAction::Knead; }
     IdleAction idleAction() const { return idleAction_; }
+    float tailThumpFlash = 0.0f;    // impact marks at the tail tip (renderer)
+    bool wakeDebug = false;         // KUROCAT_DEBUG_IDLE=wake: grump on any input after >= 3 s idle
+    bool wakeGrumpActive() const { return wakeGrumpTimer_ >= 0.0f; }
     float yawnTimer_ = 0.0f;
     bool isYawning_ = false;
     bool hasYawnedThisIdle_ = false;
@@ -1169,6 +1216,20 @@ public:
             sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
         }
 
+        // Wake-up grump: a cat woken from deep sleep is cross for a moment and thumps its tail.
+        if (sleepiness > 0.8f) {
+            deepSleep_ = true;
+        } else if (deepSleep_ && sleepiness < 0.2f) {
+            deepSleep_ = false;
+            if (settings.wakeGrump && renderStyle == SkinRenderStyle::Standard) startWakeGrump();
+        }
+        double wakeIdle = now - lastAny;
+        if (wakeDebug && settings.wakeGrump && renderStyle == SkinRenderStyle::Standard
+            && prevWakeIdle_ >= 3.0 && wakeIdle < 0.5) {
+            startWakeGrump();
+        }
+        prevWakeIdle_ = wakeIdle;
+
         // Idle actions: while the user is away the cat now and then does one short thing on its own
         // (groom, look around, knead, sneeze). Any input or another state interrupts it and the pose
         // eases back. Unlike yawning and sleep, the idle time also counts from launch while no input
@@ -1260,6 +1321,32 @@ public:
             groomTongue = std::max(0.0f, groomTongue - dt * 8.0f);
             groomEyeCloseNear = std::max(0.0f, groomEyeCloseNear - dt * 5.0f);
             groomEyeCloseFar = std::max(0.0f, groomEyeCloseFar - dt * 5.0f);
+        }
+
+        if (wakeGrumpTimer_ >= 0.0f) {
+            wakeGrumpTimer_ += dt;
+            bool blocked = isScruffDragging_ || dizzyIntensity.value > 0.10f || huntIntensity.value > 0.40f
+                || sleepiness > 0.50f || gamepadConnected();
+            if (blocked || wakeGrumpTimer_ >= WakeGrumpDuration) {
+                wakeGrumpTimer_ = -1.0f;
+                tailThumpFlash = 0.0f;
+            } else {
+                WakeGrumpFrame g = wakeGrumpAt(wakeGrumpTimer_);
+                idlePose = g.pose;
+                tailFlick.setTarget(g.tail);
+                tailFlickHold = 0.1f;               // keep our tail target this frame
+                tailAgility.target = 1.0f;
+                if (g.slam >= 0 && g.slam != wakeSlam_) {
+                    wakeSlam_ = g.slam;
+                    tailFlick.y.velocity += 500.0f;  // whip it down
+                }
+                tailThumpFlash = g.flash;
+                if (g.flash > 0.0f && g.slam != wakeImpact_) {
+                    wakeImpact_ = g.slam;           // the moment of impact
+                    bodySquash.velocity -= 0.6f;
+                    earTwitch.velocity += 4.0f;
+                }
+            }
         }
 
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
@@ -1376,6 +1463,9 @@ public:
                 fastTypeAccum_ = std::max(0.0f, fastTypeAccum_ - dt * 0.9f);
             }
             angerIntensity.target = 0.0f;
+        }
+        if (settings.enableAnger && wakeGrumpTimer_ >= 0.0f) {
+            angerIntensity.target = std::max(angerIntensity.target, idlePose.amount);
         }
         angerIntensity.step(dt, 70.0f, 14.0f);
         float anger = std::clamp(angerIntensity.value, 0.0f, 1.0f);
@@ -1918,6 +2008,17 @@ private:
     GroomFrame groomFrame_;
     KneadFrame kneadFrame_;
     int kneadSparkPress_ = -1;
+    float wakeGrumpTimer_ = -1.0f;  // < 0: not grumpy
+    bool deepSleep_ = false;
+    int wakeSlam_ = -1;
+    int wakeImpact_ = -1;
+    double prevWakeIdle_ = 0.0;
+
+    void startWakeGrump() {
+        wakeGrumpTimer_ = 0.0f;
+        wakeSlam_ = -1;
+        wakeImpact_ = -1;
+    }
 
     IdleAction pickIdleAction(const CatSettings& settings) const {
         bool canGroom = settings.idleGrooming && (idleDebugFast || !groomDoneThisIdle_);
