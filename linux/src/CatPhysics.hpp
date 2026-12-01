@@ -424,8 +424,14 @@ public:
         float w = f.wipe;
         Pt face = { chin.x + (cheek.x - chin.x) * w + std::sin(w * pi) * 5.0f,
                     chin.y + (cheek.y - chin.y) * w - f.tongue * 2.0f };
-        return { RightPawRest.x + (face.x - RightPawRest.x) * f.pawLift,
-                 RightPawRest.y + (face.y - RightPawRest.y) * f.pawLift };
+        // Lift along a curve across the chest: a straight line would pass right over the shoulder
+        // root, where the limb collapses into a loop.
+        Pt c1 = { hx - 18.0f, RightPawRest.y - 13.0f };
+        Pt c2 = { hx - 20.0f, hy + 42.0f };
+        float u = f.pawLift, v = 1.0f - u;
+        float b0 = v * v * v, b1 = 3.0f * v * v * u, b2 = 3.0f * v * u * u, b3 = u * u * u;
+        return { b0 * RightPawRest.x + b1 * c1.x + b2 * c2.x + b3 * face.x,
+                 b0 * RightPawRest.y + b1 * c1.y + b2 * c2.y + b3 * face.y };
     }
 
     static constexpr float CanvasWidth  = 360.0f;
