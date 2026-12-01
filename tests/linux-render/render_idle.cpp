@@ -1,12 +1,13 @@
 // Storyboard of the idle actions timeline (offscreen Cairo, no window, no clock).
 //   g++ -std=c++17 -O2 -DKUROCAT_SKINSPEC -I linux/src tests/linux-render/render_idle.cpp
 //       $(pkg-config --cflags --libs gtk+-3.0 cairo) -o render_idle
-//   ./render_idle OUT_DIR   -> groom-black.png, groom-orangeWhite.png,
-//                              look-black.png, look-orangeWhite.png,
-//                              knead-black.png, knead-orangeWhite.png
-// Each sheet is 7 columns of 360 x 320 cells showing t = 0.0 .. in 0.2 s steps:
-// groom sheets 27 frames (t = 0.0 .. 5.2), look-around sheets 14 frames (t = 0.0 .. 2.6),
-// knead sheets 23 frames (t = 0.0 .. 4.4).
+//   ./render_idle OUT_DIR [skin.kurocat ...]
+//     built-in coats -> groom-black.png, look-black.png, knead-black.png, sneeze-black.png,
+//                       and the same four for orangeWhite
+//     each skin      -> <name>-groom.png, <name>-look.png, <name>-knead.png, <name>-sneeze.png
+// Each sheet is 7 columns of 360 x 320 cells showing t = 0.0 .. in steps:
+// groom sheets 27 frames (0.2 s steps, t = 0.0 .. 5.2), look-around sheets 14 frames (0.2 s),
+// knead sheets 23 frames (0.2 s, t = 0.0 .. 4.4), sneeze sheets 19 frames (0.1 s, t = 0.0 .. 1.8).
 #include <cstdio>
 #include <string>
 #include "CatRenderer.hpp"
@@ -16,6 +17,7 @@ static constexpr int kCols = 7;
 static constexpr int kGroomFrames = 27;
 static constexpr int kLookFrames = 14;
 static constexpr int kKneadFrames = 23;
+static constexpr int kSneezeFrames = 19;
 
 // Sets the per-frame state of `p` for time `t`; the common fields are already filled in.
 using FrameSetup = void (*)(CatPhysics& p, float t);
@@ -67,6 +69,16 @@ static void setupKnead(CatPhysics& p, float t) {
     if (f.rightKey != PhysicalKey::None) p.keyGlow[f.rightKey] = 1.0f;
 }
 
+static void setupSneeze(CatPhysics& p, float t) {
+    IdlePose pose = CatPhysics::sneezePose(t);
+    p.idlePose = pose;
+    p.headYaw.value = pose.headYaw * pose.amount;
+    p.headPitch.value = pose.headPitch * pose.amount;
+    p.headTilt.value = pose.headTilt * pose.amount;
+    p.eyeGaze.y.value = pose.gazeY * pose.amount;
+    p.earFold.value = pose.earFold * pose.amount;
+}
+
 static void drawFrame(cairo_t* cr, float t, FrameSetup setup, const CatSettings& settings, const SkinSpec& skin) {
     CatPhysics p;
     p.time = 0.7f;
@@ -76,7 +88,7 @@ static void drawFrame(cairo_t* cr, float t, FrameSetup setup, const CatSettings&
 }
 
 static bool renderSheet(const std::string& path, int frames, FrameSetup setup,
-                        const CatSettings& settings, const SkinSpec& skin) {
+                        const CatSettings& settings, const SkinSpec& skin, double step = 0.2) {
     const int rows = (frames + kCols - 1) / kCols;
     const int w = kCols * kCellW, h = rows * kCellH;
     cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
@@ -86,7 +98,7 @@ static bool renderSheet(const std::string& path, int frames, FrameSetup setup,
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 12.0);
     for (int i = 0; i < frames; ++i) {
-        const double t = i * 0.2; // from the integer index to avoid float drift
+        const double t = i * step; // from the integer index to avoid float drift
         const int col = i % kCols, row = i / kCols;
         const double x0 = col * kCellW, y0 = row * kCellH;
         cairo_save(cr);
@@ -109,8 +121,17 @@ static bool renderSheet(const std::string& path, int frames, FrameSetup setup,
     return st == CAIRO_STATUS_SUCCESS;
 }
 
+// File-name stem of a skin path: "dir/siamese.kurocat" -> "siamese".
+static std::string skinName(const std::string& path) {
+    std::string name = path.substr(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
+    const std::string ext = ".kurocat";
+    if (name.size() > ext.size() && name.compare(name.size() - ext.size(), ext.size(), ext) == 0)
+        name.resize(name.size() - ext.size());
+    return name;
+}
+
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "usage: %s OUT_DIR\n", argv[0]); return 2; }
+    if (argc < 2) { std::fprintf(stderr, "usage: %s OUT_DIR [skin.kurocat ...]\n", argv[0]); return 2; }
     std::string out = argv[1];
 
     CatSettings settings;
@@ -122,14 +143,35 @@ int main(int argc, char** argv) {
     if (!renderSheet(out + "/groom-black.png", kGroomFrames, setupGroom, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
     if (!renderSheet(out + "/look-black.png", kLookFrames, setupLookAround, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
     if (!renderSheet(out + "/knead-black.png", kKneadFrames, setupKnead, settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
+    if (!renderSheet(out + "/sneeze-black.png", kSneezeFrames, setupSneeze, settings, builtInSkin(CatCoatTheme::ClassicBlack), 0.1)) return 1;
 
     settings.coatTheme = CatCoatTheme::OrangeWhite;
     settings.eyeTheme = EyeColorTheme::ReferenceHazel;
     if (!renderSheet(out + "/groom-orangeWhite.png", kGroomFrames, setupGroom, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
     if (!renderSheet(out + "/look-orangeWhite.png", kLookFrames, setupLookAround, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
     if (!renderSheet(out + "/knead-orangeWhite.png", kKneadFrames, setupKnead, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
+    if (!renderSheet(out + "/sneeze-orangeWhite.png", kSneezeFrames, setupSneeze, settings, builtInSkin(CatCoatTheme::OrangeWhite), 0.1)) return 1;
 
-    std::printf("rendered groom (%d frames), look-around (%d frames) and knead (%d frames) sheets into %s\n",
-                kGroomFrames, kLookFrames, kKneadFrames, out.c_str());
+    // Extra skins from the command line, all with soft amber eyes.
+    for (int i = 2; i < argc; ++i) {
+        SkinSpec skin;
+        std::string error;
+        if (!SkinSpec::loadFile(argv[i], skin, error)) {
+            std::fprintf(stderr, "skin rejected: %s: %s\n", argv[i], error.c_str());
+            return 1;
+        }
+        const std::string name = skinName(argv[i]);
+        CatSettings skinSettings;
+        skinSettings.showKeyLegends = false;
+        skinSettings.eyeTheme = EyeColorTheme::SoftAmber;
+        if (!renderSheet(out + "/" + name + "-groom.png", kGroomFrames, setupGroom, skinSettings, skin)) return 1;
+        if (!renderSheet(out + "/" + name + "-look.png", kLookFrames, setupLookAround, skinSettings, skin)) return 1;
+        if (!renderSheet(out + "/" + name + "-knead.png", kKneadFrames, setupKnead, skinSettings, skin)) return 1;
+        if (!renderSheet(out + "/" + name + "-sneeze.png", kSneezeFrames, setupSneeze, skinSettings, skin, 0.1)) return 1;
+    }
+
+    std::printf("rendered groom (%d frames), look-around (%d frames), knead (%d frames) and sneeze (%d frames) "
+                "sheets into %s, plus %d custom skin(s)\n",
+                kGroomFrames, kLookFrames, kKneadFrames, kSneezeFrames, out.c_str(), argc - 2);
     return 0;
 }
