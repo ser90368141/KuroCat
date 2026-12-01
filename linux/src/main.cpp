@@ -4762,7 +4762,7 @@ static guint desiredFrameIntervalMs(const LinuxApp& app) {
         || app.physics.isSkinSwapping()
         || app.pluginRuntime.hasActiveAnimation()
         || app.dropHoverState.active
-        || app.physics.groomAmount > 0.01f || app.physics.rightPawGrooming;
+        || app.physics.idlePose.amount > 0.01f || app.physics.rightPawGrooming;
     if (busy) return 33;
     // Headphone nod/sway is continuous motion: keep it at 30fps instead of the 20fps idle rate (#52).
     if (app.physics.musicIntensity > 0.01f || app.physics.isMusicPlaying) return 33;
@@ -5465,7 +5465,11 @@ int main(int argc, char** argv) {
     }
 
     app.settings.load();
-    app.physics.groomDebugFast = std::getenv("KUROCAT_DEBUG_GROOM") != nullptr;
+    if (const char* idleDebug = std::getenv("KUROCAT_DEBUG_IDLE")) {
+        app.physics.idleDebugFast = true;
+        if (std::strcmp(idleDebug, "groom") == 0) app.physics.idleDebugOnly = IdleAction::Groom;
+        else if (std::strcmp(idleDebug, "look") == 0) app.physics.idleDebugOnly = IdleAction::LookAround;
+    }
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.keySoundVolume);
     SkinLibrary::customDir() = app.settings.customSkinsDir;
