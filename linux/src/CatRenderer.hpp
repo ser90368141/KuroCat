@@ -596,6 +596,7 @@ public:
             drawFrontPaws(cr, seatX, seatY, breath, physics, skin, false, nullptr, false, PawPass::GroomOnly);
         }
         if (!holdingGamepad) drawGroomTongue(cr, headCenter, physics, skin);
+        drawDrool(cr, headCenter, physics, skin);
 
         if (physics.pluginFrontPawCoverProgress > 0.001f && !holdingGamepad) {
             drawFrontPaws(cr, seatX, seatY, breath, physics, skin, false, &headCenter, true);
@@ -655,6 +656,7 @@ public:
         }
         drawSparkles(cr, physics, settings.eyeTheme, settings.flipHorizontal);
         drawTailThump(cr, seatX, seatY, physics, skin);
+        drawDreamBubble(cr, headCenter, physics);
     }
 
     // Skin-swap transition: the new cat slides in from the left, the two cats bump heads,
@@ -2161,6 +2163,7 @@ private:
         c.x1 += (seatX + 54.0 * bw - c.x1) * lieS; c.y1 += (seatY + 13.0 - c.y1) * lieS;
         c.x2 += (seatX + 14.0 * bw - c.x2) * lieS; c.y2 += (seatY + 17.0 - c.y2) * lieS;
         c.x3 += (seatX - 28.0 * bw - c.x3) * lieS; c.y3 += (seatY + 8.0 + sleepWag - c.y3) * lieS;
+        c.y3 += physics.sleepTailTwitch * lieS;    // tail-tip twitch while dreaming
         c.thickness = skin.shape.tailThickness;
         return c;
     }
@@ -4990,6 +4993,246 @@ private:
     }
 
     // MARK: - Sparkles & Sleep Z
+
+    // A drool drop at the mouth corner while dreaming about food.
+    static void drawDrool(cairo_t* cr, Pt center, const CatPhysics& physics, const SkinSpec& skin) {
+        float d = std::clamp(physics.droolAmount, 0.0f, 1.0f);
+        if (d < 0.03f) return;
+        cairo_save(cr);
+        cairo_translate(cr, center.x, center.y);
+        cairo_rotate(cr, physics.headTilt.value);
+        if (skin.shape.headScale != 1.0f) cairo_scale(cr, skin.shape.headScale, skin.shape.headScale);
+        float yawRad = physics.headYaw.value * kurorig::YawPerUnit;
+        float pitchRad = physics.headPitch.value * kurorig::PitchPerUnit;
+        Pt m = projectHead3D(4.0f, 12.6f, 28.4f, yawRad, pitchRad);
+        double len = 1.5 + 6.0 * d, w = 1.0 + 1.3 * d;
+        cairo_new_path(cr);
+        cairo_move_to(cr, m.x - w * 0.5, m.y);
+        cairo_curve_to(cr, m.x - w, m.y + len * 0.6, m.x - w * 1.2, m.y + len, m.x, m.y + len);
+        cairo_curve_to(cr, m.x + w * 1.2, m.y + len, m.x + w, m.y + len * 0.6, m.x + w * 0.5, m.y);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 0.62, 0.84, 1.0, 0.85);
+        cairo_fill(cr);
+        cairo_new_path(cr);
+        cairo_arc(cr, m.x - w * 0.35, m.y + len * 0.72, w * 0.35, 0.0, 2.0 * PI);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.8);
+        cairo_fill(cr);
+        cairo_restore(cr);
+    }
+
+    // The picture inside a dream bubble; local coordinates, origin at the cloud centre
+    // (visible area about +-38 x +-24 after clipping).
+    static void drawDreamContent(cairo_t* cr, DreamKind kind, float t, float alpha) {
+        if (alpha < 0.01f) return;
+        auto col = [&](double r, double g, double b, double a = 1.0) { cairo_set_source_rgba(cr, r, g, b, a * alpha); };
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        switch (kind) {
+        case DreamKind::Fish: {
+            double x = 20.0 * std::sin(t * 1.6), y = 3.0 * std::sin(t * 3.1);
+            double dir = std::cos(t * 1.6) >= 0.0 ? 1.0 : -1.0;       // faces the way it swims
+            double wag = std::sin(t * 12.0) * 0.25;
+            cairo_save(cr);
+            cairo_translate(cr, x, y);
+            cairo_scale(cr, dir, 1.0);
+            cairo_new_path(cr);                                       // tail
+            cairo_move_to(cr, -9.0, 0.0);
+            cairo_line_to(cr, -17.0, -6.0 + wag * 8.0);
+            cairo_line_to(cr, -17.0, 6.0 + wag * 8.0);
+            cairo_close_path(cr);
+            col(0.95, 0.52, 0.18); cairo_fill(cr);
+            cairo_save(cr); cairo_scale(cr, 11.0, 6.5); cairo_new_path(cr); cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * PI); cairo_restore(cr);
+            col(0.99, 0.64, 0.24); cairo_fill(cr);                     // body
+            cairo_new_path(cr); cairo_arc(cr, 5.5, -1.5, 1.4, 0.0, 2.0 * PI);
+            col(0.15, 0.15, 0.18); cairo_fill(cr);                     // eye
+            cairo_restore(cr);
+            cairo_set_line_width(cr, 0.9);
+            for (int i = 0; i < 3; ++i) {                             // bubbles
+                double u = std::fmod(t * 0.9 + i * 0.33, 1.0);
+                cairo_new_path(cr);
+                cairo_arc(cr, x + dir * 12.0 + i * 2.0, y - 4.0 - u * 18.0, 1.2 + u * 1.4, 0.0, 2.0 * PI);
+                col(0.35, 0.6, 0.95, 1.0 - u); cairo_stroke(cr);
+            }
+            break;
+        }
+        case DreamKind::Mouse: {
+            double u = std::fmod(t / 1.8, 1.0);
+            double x = -46.0 + u * 92.0, bob = std::fabs(std::sin(t * 14.0)) * 1.6;
+            cairo_save(cr);
+            cairo_translate(cr, x, 8.0 - bob);
+            cairo_new_path(cr);                                       // tail
+            cairo_move_to(cr, -8.0, 1.0);
+            cairo_curve_to(cr, -14.0, 0.0, -16.0, -6.0, -21.0, -4.0);
+            cairo_set_line_width(cr, 1.1); col(0.55, 0.55, 0.6); cairo_stroke(cr);
+            cairo_save(cr); cairo_scale(cr, 9.0, 5.5); cairo_new_path(cr); cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * PI); cairo_restore(cr);
+            col(0.62, 0.62, 0.68); cairo_fill(cr);                     // body
+            cairo_new_path(cr); cairo_arc(cr, 4.5, -5.0, 2.8, 0.0, 2.0 * PI);
+            col(0.72, 0.72, 0.78); cairo_fill(cr);                     // ear
+            cairo_new_path(cr); cairo_arc(cr, 8.0, -1.0, 0.9, 0.0, 2.0 * PI);
+            col(0.15, 0.15, 0.18); cairo_fill(cr);                     // eye
+            cairo_new_path(cr); cairo_arc(cr, 9.6, 1.2, 0.9, 0.0, 2.0 * PI);
+            col(0.95, 0.55, 0.65); cairo_fill(cr);                     // nose
+            cairo_restore(cr);
+            cairo_set_line_width(cr, 1.0);
+            for (int i = 0; i < 3; ++i) {                             // speed lines
+                cairo_new_path(cr);
+                cairo_move_to(cr, x - 26.0 - i * 3.0, 3.0 + i * 3.5);
+                cairo_line_to(cr, x - 33.0 - i * 3.0, 3.0 + i * 3.5);
+                col(0.6, 0.6, 0.66, 0.7); cairo_stroke(cr);
+            }
+            break;
+        }
+        case DreamKind::Butterfly: {
+            double x = 22.0 * std::sin(t * 1.3), y = 8.0 * std::sin(t * 2.6) - 2.0;
+            double flap = 0.25 + 0.75 * std::fabs(std::sin(t * 11.0));
+            cairo_save(cr);
+            cairo_translate(cr, x, y);
+            for (int side = -1; side <= 1; side += 2) {
+                cairo_save(cr);
+                cairo_scale(cr, side * flap, 1.0);
+                cairo_save(cr); cairo_translate(cr, 5.0, -4.0); cairo_scale(cr, 6.0, 5.0);
+                cairo_new_path(cr); cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * PI); cairo_restore(cr);
+                col(0.92, 0.45, 0.78); cairo_fill(cr);                 // upper wing
+                cairo_save(cr); cairo_translate(cr, 4.0, 4.0); cairo_scale(cr, 4.0, 3.5);
+                cairo_new_path(cr); cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * PI); cairo_restore(cr);
+                col(0.62, 0.42, 0.92); cairo_fill(cr);                 // lower wing
+                cairo_restore(cr);
+            }
+            cairo_new_path(cr); cairo_move_to(cr, 0.0, -6.0); cairo_line_to(cr, 0.0, 6.0);
+            cairo_set_line_width(cr, 1.6); col(0.25, 0.2, 0.28); cairo_stroke(cr);   // body
+            cairo_restore(cr);
+            break;
+        }
+        case DreamKind::Yarn: {
+            double x = 18.0 * std::sin(t * 1.1), r = 7.5;
+            cairo_new_path(cr);                                       // loose thread
+            cairo_move_to(cr, x - r * 0.4, 6.0 + r * 0.9);
+            cairo_curve_to(cr, x - 14.0, 18.0, x - 24.0, 10.0, x - 36.0, 16.0);
+            cairo_set_line_width(cr, 1.2); col(0.86, 0.25, 0.35); cairo_stroke(cr);
+            cairo_save(cr);
+            cairo_translate(cr, x, 6.0);
+            cairo_rotate(cr, x / r);                                  // rolls as it moves
+            cairo_new_path(cr); cairo_arc(cr, 0.0, 0.0, r, 0.0, 2.0 * PI);
+            col(0.93, 0.33, 0.42); cairo_fill(cr);
+            cairo_set_line_width(cr, 1.0);
+            for (int i = -1; i <= 1; ++i) {
+                cairo_new_path(cr); cairo_arc(cr, 0.0, i * 3.5, r * 0.95, PI * 1.1, PI * 1.9);
+                col(0.7, 0.16, 0.25); cairo_stroke(cr);
+            }
+            cairo_restore(cr);
+            break;
+        }
+        case DreamKind::Food: {
+            cairo_new_path(cr);                                       // bowl
+            cairo_move_to(cr, -15.0, 6.0);
+            cairo_line_to(cr, 15.0, 6.0);
+            cairo_curve_to(cr, 14.0, 16.0, -14.0, 16.0, -15.0, 6.0);
+            cairo_close_path(cr);
+            col(0.28, 0.55, 0.92); cairo_fill(cr);
+            cairo_new_path(cr);                                       // food heap
+            cairo_save(cr); cairo_translate(cr, 0.0, 6.0); cairo_scale(cr, 13.0, 5.0);
+            cairo_arc(cr, 0.0, 0.0, 1.0, PI, 2.0 * PI); cairo_restore(cr);
+            cairo_close_path(cr);
+            col(0.66, 0.42, 0.22); cairo_fill(cr);
+            cairo_set_line_width(cr, 1.1);
+            for (int i = -1; i <= 1; ++i) {                           // steam
+                double ph = t * 3.0 + i;
+                cairo_new_path(cr);
+                cairo_move_to(cr, i * 6.0, -2.0);
+                cairo_curve_to(cr, i * 6.0 + 3.0 * std::sin(ph), -7.0, i * 6.0 - 3.0 * std::sin(ph), -12.0, i * 6.0, -17.0);
+                col(0.6, 0.62, 0.7, 0.75); cairo_stroke(cr);
+            }
+            double h = std::fmod((double)t, 2.0);                     // a heart floats up now and then
+            if (h < 1.2) drawComicHeart(cr, PtD{ 14.0, -8.0 - h * 8.0 }, 4.0, alpha * (1.0 - h / 1.2), RGBA{ 0.6, 0.15, 0.25, 1.0 });
+            break;
+        }
+        case DreamKind::Vacuum: {                                     // the nightmare
+            double come = std::clamp((t - 0.9) / 4.5, 0.0, 1.0);      // rolls in from the right, growing
+            double shake = std::sin(t * 30.0) * 1.2 * come;
+            double s = 0.7 + 0.6 * come;
+            double bx = 30.0 - come * 24.0;
+            cairo_save(cr);
+            cairo_translate(cr, bx + shake, 6.0);
+            cairo_scale(cr, s, s);
+            cairo_new_path(cr);                                       // hose
+            cairo_move_to(cr, -7.0, -5.0);
+            cairo_curve_to(cr, -14.0, -16.0, -24.0, -10.0, -26.0, 2.0);
+            cairo_set_line_width(cr, 2.6); col(0.32, 0.33, 0.38); cairo_stroke(cr);
+            cairo_new_path(cr); cairo_rectangle(cr, -33.0, 2.0, 12.0, 3.4);
+            col(0.32, 0.33, 0.38); cairo_fill(cr);                     // nozzle
+            cairo_save(cr); cairo_scale(cr, 11.0, 8.5); cairo_new_path(cr); cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * PI); cairo_restore(cr);
+            col(0.82, 0.24, 0.28); cairo_fill(cr);                     // body
+            cairo_new_path(cr); cairo_arc(cr, -5.0, 8.0, 2.6, 0.0, 2.0 * PI);
+            col(0.2, 0.2, 0.24); cairo_fill(cr);                       // wheels
+            cairo_new_path(cr); cairo_arc(cr, 5.0, 8.0, 2.6, 0.0, 2.0 * PI);
+            col(0.2, 0.2, 0.24); cairo_fill(cr);
+            cairo_set_line_width(cr, 1.3);                            // angry eyes
+            cairo_new_path(cr); cairo_move_to(cr, -5.0, -3.0); cairo_line_to(cr, -1.5, -1.5);
+            col(1.0, 1.0, 1.0); cairo_stroke(cr);
+            cairo_new_path(cr); cairo_move_to(cr, 5.0, -3.0); cairo_line_to(cr, 1.5, -1.5);
+            col(1.0, 1.0, 1.0); cairo_stroke(cr);
+            cairo_restore(cr);
+            cairo_set_line_width(cr, 1.0);                            // suction streaks into the nozzle
+            double nx = bx - 29.0 * s, ny = 6.0 + 3.0 * s;
+            for (int i = 0; i < 3; ++i) {
+                double u = std::fmod(t * 2.2 + i * 0.33, 1.0);
+                double sx = nx - 24.0 + u * 20.0;
+                cairo_new_path(cr);
+                cairo_move_to(cr, sx, ny - 8.0 + i * 6.0);
+                cairo_line_to(cr, sx + 5.0, ny - 6.0 + i * 5.0);
+                col(0.55, 0.58, 0.66, (1.0 - u) * come); cairo_stroke(cr);
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    // Dream thought bubble above the sleeping cat: three trail dots, a cloud and the dream inside.
+    static void drawDreamBubble(cairo_t* cr, Pt head, const CatPhysics& physics) {
+        if (physics.dreamKind == DreamKind::None) return;
+        DreamFrame f = CatPhysics::dreamAt(physics.dreamKind, physics.dreamTime);
+        if (f.bubble < 0.01f && f.dots < 0.01f) return;
+        const RGBA fill = { 1.0, 1.0, 1.0, 0.94 };
+        const RGBA edge = { 0.55, 0.58, 0.66, 0.9 };
+        cairo_save(cr);
+        const double dx[3] = { 22.0, 34.0, 46.0 }, dy[3] = { -36.0, -54.0, -72.0 }, dr[3] = { 2.6, 3.8, 5.2 };
+        for (int i = 0; i < 3; ++i) {
+            double a = std::clamp((double)f.dots - i, 0.0, 1.0);
+            if (a <= 0.0) continue;
+            cairo_new_path(cr); cairo_arc(cr, head.x + dx[i], head.y + dy[i], dr[i] + 1.4, 0.0, 2.0 * PI);
+            cairo_set_source_rgba(cr, edge.r, edge.g, edge.b, edge.a * a); cairo_fill(cr);
+            cairo_new_path(cr); cairo_arc(cr, head.x + dx[i], head.y + dy[i], dr[i], 0.0, 2.0 * PI);
+            cairo_set_source_rgba(cr, fill.r, fill.g, fill.b, fill.a * a); cairo_fill(cr);
+        }
+        if (f.bubble > 0.01f) {
+            double s = 0.6 + 0.4 * f.bubble;                          // grows in
+            cairo_translate(cr, head.x + 66.0, head.y - 108.0);
+            cairo_scale(cr, s, s);
+            const double puff[8][3] = { { 0, -20, 16 }, { -24, -13, 14 }, { 24, -13, 14 }, { -36, 4, 13 },
+                                        { 36, 4, 13 }, { -18, 18, 14 }, { 18, 18, 14 }, { 0, 22, 13 } };
+            auto cloud = [&](double grow) {
+                cairo_new_path(cr);
+                cairo_save(cr); cairo_scale(cr, 40.0 + grow, 26.0 + grow); cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * PI); cairo_restore(cr);
+                for (const auto& p : puff) {
+                    cairo_new_sub_path(cr);
+                    cairo_arc(cr, p[0], p[1], p[2] + grow, 0.0, 2.0 * PI);
+                }
+            };
+            cloud(1.6);
+            cairo_set_source_rgba(cr, edge.r, edge.g, edge.b, edge.a * f.bubble); cairo_fill(cr);
+            cloud(0.0);
+            cairo_set_source_rgba(cr, fill.r, fill.g, fill.b, fill.a * f.bubble); cairo_fill(cr);
+            cairo_save(cr);                                           // the dream, clipped to the cloud core
+            cairo_new_path(cr);
+            cairo_save(cr); cairo_scale(cr, 38.0, 24.0); cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * PI); cairo_restore(cr);
+            cairo_clip(cr);
+            drawDreamContent(cr, physics.dreamKind, physics.dreamTime, f.content * f.bubble);
+            cairo_restore(cr);
+        }
+        cairo_restore(cr);
+    }
 
     // Impact marks where the tail tip slams the table (wake-up grump).
     static void drawTailThump(cairo_t* cr, float seatX, float seatY, const CatPhysics& physics, const SkinSpec& skin) {
