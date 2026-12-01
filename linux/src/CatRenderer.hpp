@@ -654,6 +654,7 @@ public:
             drawFloatingKeycaps(cr, physics, settings.flipHorizontal, badgeScale);
         }
         drawSparkles(cr, physics, settings.eyeTheme, settings.flipHorizontal);
+        drawTailThump(cr, seatX, seatY, physics, skin);
     }
 
     // Skin-swap transition: the new cat slides in from the left, the two cats bump heads,
@@ -4989,6 +4990,28 @@ private:
     }
 
     // MARK: - Sparkles & Sleep Z
+
+    // Impact marks where the tail tip slams the table (wake-up grump).
+    static void drawTailThump(cairo_t* cr, float seatX, float seatY, const CatPhysics& physics, const SkinSpec& skin) {
+        float f = std::clamp(physics.tailThumpFlash, 0.0f, 1.0f);
+        if (f < 0.02f) return;
+        TailCurve c = tailCurve(seatX, seatY, physics, skin);
+        double x = c.x3, y = c.y3 + 3.0;
+        double grow = 1.0 - f;                       // the marks fly outward as they fade
+        cairo_save(cr);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_width(cr, 1.8);
+        cairo_set_source_rgba(cr, 1.0, 0.86, 0.22, 0.95 * f);
+        const double angles[3] = { -2.6, -1.57, -0.55 };   // up-left, up, up-right
+        cairo_new_path(cr);
+        for (double a : angles) {
+            double r0 = 6.0 + grow * 6.0, r1 = r0 + 5.0;
+            cairo_move_to(cr, x + std::cos(a) * r0, y + std::sin(a) * r0);
+            cairo_line_to(cr, x + std::cos(a) * r1, y + std::sin(a) * r1);
+        }
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
 
     static void drawSparkles(cairo_t* cr, const CatPhysics& physics, EyeColorTheme eyeTheme, bool flipped = false) {
         RGBA c = eyePrimary(eyeTheme);
