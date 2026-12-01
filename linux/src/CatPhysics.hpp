@@ -379,8 +379,55 @@ struct PurrSparkle {
     bool isSleepZ = false;
 };
 
+// One sample of the idle-grooming timeline (all values already eased, 0..1 unless noted).
+struct GroomFrame {
+    float amount = 0.0f;   // overall envelope, blends head pose / gaze
+    float pawLift = 0.0f;  // 0 = paw at rest, 1 = paw at the face
+    float wipe = 0.0f;     // 0 = paw under the chin, 1 = paw up on the cheek
+    float tongue = 0.0f;   // tongue out
+    float eyeClose = 0.0f; // eyelid closure
+    float headYaw = 0.0f, headPitch = 0.0f, headTilt = 0.0f; // target head pose at amount = 1
+};
+
 class CatPhysics {
 public:
+    static constexpr float GroomDuration = 5.2f;
+
+    static GroomFrame groomFrameAt(float t) {
+        auto ss = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+        GroomFrame f;
+        if (t <= 0.0f || t >= GroomDuration) return f;
+        f.amount  = t < 0.4f ? ss(t / 0.4f) : (t > 4.6f ? ss((GroomDuration - t) / 0.6f) : 1.0f);
+        f.pawLift = t < 0.6f ? ss(t / 0.6f) : (t > 4.6f ? ss((GroomDuration - t) / 0.6f) : 1.0f);
+        const float pi = 3.14159265f;
+        if (t >= 0.7f && t < 2.7f) {            // 4 licks, 0.5 s each
+            float u = std::fmod(t - 0.7f, 0.5f) / 0.5f;
+            f.tongue = std::max(0.0f, std::sin(u * pi));
+        } else if (t >= 2.8f && t < 4.6f) {     // 2 face wipes, 0.9 s each (up the cheek and back)
+            float u = std::fmod(t - 2.8f, 0.9f) / 0.9f;
+            f.wipe = std::max(0.0f, std::sin(u * pi));
+        }
+        f.eyeClose  = f.amount * (0.55f + 0.40f * f.wipe);
+        f.headPitch = 0.40f - 0.25f * f.wipe;   // look down at the paw, lift a bit while wiping
+        f.headYaw   = 0.18f + 0.12f * f.wipe;   // turn towards the right paw
+        f.headTilt  = 0.06f + 0.12f * f.wipe;   // lean the cheek into the paw
+        return f;
+    }
+
+    // Canvas-space target for the grooming (right) paw.
+    Pt groomPawTarget(const GroomFrame& f) const {
+        const float pi = 3.14159265f;
+        float hx = SeatAnchor.x + bodyShiftX.value;
+        float hy = 126.0f + headOffsetY.value;   // same base as the renderer's headCenter
+        Pt chin  = { hx + 5.0f,  hy + 27.0f };
+        Pt cheek = { hx + 25.0f, hy + 6.0f };
+        float w = f.wipe;
+        Pt face = { chin.x + (cheek.x - chin.x) * w + std::sin(w * pi) * 5.0f,
+                    chin.y + (cheek.y - chin.y) * w - f.tongue * 2.0f };
+        return { RightPawRest.x + (face.x - RightPawRest.x) * f.pawLift,
+                 RightPawRest.y + (face.y - RightPawRest.y) * f.pawLift };
+    }
+
     static constexpr float CanvasWidth  = 360.0f;
     static constexpr float CanvasHeight = 320.0f;
     static constexpr Pt SeatAnchor      = { 184.0f, 226.0f };
@@ -526,6 +573,13 @@ public:
     float musicIntensity = 0.0f;
     float musicPhase = 0.0f;
     float yawnAmount = 0.0f;
+
+    // Idle grooming (Linux experiment). Renderer reads these.
+    bool rightPawGrooming = false;  // right paw belongs to grooming: drawn in front of the face
+    float groomAmount = 0.0f;
+    float groomTongue = 0.0f;
+    float groomEyeClose = 0.0f;
+    bool groomDebugFast = false;    // KUROCAT_DEBUG_GROOM: start after 3 s idle and repeat
     float yawnTimer_ = 0.0f;
     bool isYawning_ = false;
     bool hasYawnedThisIdle_ = false;
@@ -582,7 +636,7 @@ public:
         if (pwClose || (pluginPrivacyCover && pluginPrivacyStyle == 3)) return 1.0f;
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
         float sleepClose = std::max(sleepiness * 0.92f, yawnAmount * 0.96f);
-        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, sleepClose)));
+        return std::min(1.0f, std::max({blinkProgress_, petClose, sleepClose, groomEyeClose}));
     }
 
     bool isHappyClosedEyes() const {
@@ -932,6 +986,44 @@ public:
             sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
         }
 
+        // Idle grooming: once per idle stretch, lick the right paw and wash the face.
+        bool groomAllowed = settings.idleGrooming && renderStyle == SkinRenderStyle::Standard
+            && activeKeys.empty() && !isScruffDragging_ && scruffDrag.value < 0.02f
+            && !gamepadConnected() && !isSkinSwapping()
+            && !isCurrentlyPetting_ && petHeadIntensity < 0.05f && petBodyIntensity < 0.05f
+            && huntIntensity.value < 0.10f && dizzyIntensity.value < 0.05f && angerIntensity.value < 0.10f
+            && sleepiness < 0.10f && lieIntensity.value < 0.05f && !isYawning_ && musicIntensity < 0.05f;
+        if (idleSec < 5.0) {
+            groomDoneThisIdle_ = false;
+            groomTriggerAt_ = groomDebugFast ? 3.0f : randRange(12.0f, 30.0f);
+            groomPlanned_ = groomDebugFast || randRange(0.0f, 1.0f) < 0.7f;
+        }
+        if (!isGrooming_ && groomAllowed && groomPlanned_ && !groomDoneThisIdle_
+            && idleSec >= groomTriggerAt_ && idleSec < 36.0) {
+            isGrooming_ = true;
+            groomDoneThisIdle_ = true;
+            groomTimer_ = 0.0f;
+        }
+        if (isGrooming_) {
+            groomTimer_ += dt;
+            if (!groomAllowed || idleSec < 1.0) {
+                isGrooming_ = false;                       // interrupted by input or another state
+            } else if (groomTimer_ >= GroomDuration) {
+                isGrooming_ = false;
+                if (groomDebugFast) { groomDoneThisIdle_ = false; groomTriggerAt_ = (float)idleSec + 3.0f; }
+            }
+        }
+        if (isGrooming_) {
+            groomFrame_ = groomFrameAt(groomTimer_);
+            groomAmount = groomFrame_.amount;
+            groomTongue = groomFrame_.tongue;
+            groomEyeClose = groomFrame_.eyeClose;
+        } else {
+            groomAmount = std::max(0.0f, groomAmount - dt * 5.0f);
+            groomTongue = std::max(0.0f, groomTongue - dt * 8.0f);
+            groomEyeClose = std::max(0.0f, groomEyeClose - dt * 5.0f);
+        }
+
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         // Keep `mouseHuntTarget_` strictly separated from `pluginMood` so typing-combo-fx (`Excited`)
@@ -1234,6 +1326,7 @@ public:
             hindFootActive.target = 0.0f;
             leftPawTyping = true;
             rightPawTyping = true;
+            rightPawGrooming = false;
             leftPawOnMouse = false;
         } else if (dizzy > 0.35f) {
             leftPaw.setTarget(LeftPawRest);
@@ -1242,6 +1335,7 @@ public:
             hindFootActive.target = 0.0f;
             leftPawTyping = false;
             rightPawTyping = false;
+            rightPawGrooming = false;
             leftPawOnMouse = false;
         } else if (lie > 0.45f) {
             leftPaw.setTarget(LeftPawRest);
@@ -1250,6 +1344,7 @@ public:
             hindFootActive.target = 0.0f;
             leftPawTyping = false;
             rightPawTyping = false;
+            rightPawGrooming = false;
             leftPawOnMouse = false;
         } else if (douniActive) {
             float sx = SeatAnchor.x + bodyShiftX.value;
@@ -1265,6 +1360,7 @@ public:
             Pt rHigh = { sx - 8.0f, 158.0f }; // High windup curled right across the cheek/face (Video 2!)
             rightPaw.setTarget({ rDown.x + (rHigh.x - rDown.x) * rRaise, rDown.y + (rHigh.y - rDown.y) * rRaise });
             rightPawTyping = true;
+            rightPawGrooming = false;
 
             if (footKey != PhysicalKey::None) {
                 hindFoot.setTarget(KeyboardLayout::canvasPointForKey(footKey));
@@ -1302,9 +1398,18 @@ public:
             if (rightKey != PhysicalKey::None) {
                 rightPaw.setTarget(KeyboardLayout::canvasPointForKey(rightKey));
                 rightPawTyping = true;
+                rightPawGrooming = false;
+            } else if (isGrooming_) {
+                rightPaw.setTarget(groomPawTarget(groomFrame_));
+                rightPawTyping = false;
+                rightPawGrooming = true;
             } else {
                 rightPaw.setTarget(RightPawRest);
                 rightPawTyping = false;
+                // keep the paw in the front layer until it has settled back down
+                Pt rp = rightPaw.point();
+                rightPawGrooming = rightPawGrooming
+                    && std::hypot(rp.x - RightPawRest.x, rp.y - RightPawRest.y) > 6.0f;
             }
 
             if (footKey != PhysicalKey::None) {
@@ -1468,6 +1573,10 @@ public:
             headYaw.target = std::clamp(lookX, -1.0f, 1.0f);
             headPitch.target = std::clamp(lookY + musicNod, -1.0f, 1.0f);
         }
+        if (groomAmount > 0.001f) {
+            headYaw.target += (groomFrame_.headYaw - headYaw.target) * groomAmount;
+            headPitch.target += (groomFrame_.headPitch - headPitch.target) * groomAmount;
+        }
         float headStiff = 88.0f + hunt * 75.0f;
         float headDamp  = 14.5f + hunt * 4.5f;
         headYaw.step(dt, headStiff, headDamp);
@@ -1476,9 +1585,15 @@ public:
         if (now - lastPetTime_ > 0.28) {
             headTilt.target = bodyTilt.target * 0.45f + headYaw.value * (0.11f + hunt * 0.05f) - headYaw.value * headPitch.value * 0.04f + lie * 0.12f * (1.0f - 0.5f * classicSleepBlend) + musicSway;
         }
+        headTilt.target += groomFrame_.headTilt * groomAmount;
         headTilt.step(dt, 130.0f, 16.0f);
 
-        eyeGaze.setTarget({ lookX * 0.88f, lookY * 0.85f });
+        Pt gaze = { lookX * 0.88f, lookY * 0.85f };
+        if (groomAmount > 0.001f) {
+            gaze.x += (0.25f - gaze.x) * groomAmount;
+            gaze.y += (0.80f - gaze.y) * groomAmount;
+        }
+        eyeGaze.setTarget(gaze);
         eyeGaze.step(dt, 210.0f + hunt * 80.0f, 21.0f);
 
         if (hindFootActive.value > 0.3f) pupilScale.target = 1.24f;
@@ -1547,6 +1662,12 @@ private:
     bool isCurrentlyPetting_ = false;
     float petSparkleCooldown_ = 0.0f;
     float sleepZCooldown_ = 0.0f;
+    bool isGrooming_ = false;
+    bool groomPlanned_ = false;
+    bool groomDoneThisIdle_ = false;
+    float groomTimer_ = 0.0f;
+    float groomTriggerAt_ = 20.0f;
+    GroomFrame groomFrame_;
     PhysicalKey recentLeftKey_ = PhysicalKey::None;
     double recentLeftTime_ = 0.0;
     PhysicalKey recentRightKey_ = PhysicalKey::None;
