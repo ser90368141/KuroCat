@@ -55,6 +55,13 @@
 
 #define KUROCAT_VERSION_STR "1.10.0"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
+// Hand-built local copies (e.g. a feature branch) can be compiled with -DKUROCAT_NO_UPDATES so an
+// official release never offers to overwrite them: no update checks, prompts or installs.
+#ifdef KUROCAT_NO_UPDATES
+static constexpr bool kUpdatesEnabled = false;
+#else
+static constexpr bool kUpdatesEnabled = true;
+#endif
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
 __attribute__((used)) static const char kVersionMarker[] = "KUROCAT_VERSION=" KUROCAT_VERSION_STR;
@@ -1154,6 +1161,7 @@ static std::string fetchRedirectLocation(const std::string& url) {
 static void startInAppUpdate();
 
 static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
+    if (!kUpdatesEnabled) return;
     if (g_app) {
         if (g_app->isCheckingUpdates) {
             if (manual) g_app->pendingManualUpdateCheck = true;
@@ -1341,7 +1349,7 @@ static void writeUserDesktopEntry(const std::string& exePath) {
 }
 
 static void startInAppUpdate() {
-    if (!g_app || g_app->isUpdating) return;
+    if (!kUpdatesEnabled || !g_app || g_app->isUpdating) return;
     if (!kuro_update::isLowerHex64(g_app->availableUpdateSha256) || g_app->availableUpdateGithubPath.empty()) {
         // No GitHub-published checksum for this release: never install unverified bytes.
         openUrlInBrowser(g_app->availableUpdateUrl.empty() ? UPDATE_PAGE_URL : g_app->availableUpdateUrl);
@@ -4460,7 +4468,11 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
     addSep();
 
     // 7. Check for Updates
-    if (!app.availableUpdateVersion.empty()) {
+    if (!kUpdatesEnabled) {
+        GtkWidget* item = gtk_menu_item_new_with_label(tr("此版本已关闭自动更新", "Updates disabled in this build", "Обновления отключены в этой сборке"));
+        gtk_widget_set_sensitive(item, FALSE);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    } else if (!app.availableUpdateVersion.empty()) {
         std::string lbl = app.isUpdating
             ? (std::string(tr("⏳ 正在下载更新 ", "⏳ Downloading update ", "⏳ Загрузка обновления ")) + app.availableUpdateVersion + "...")
             : (std::string(tr("🆕 发现新版本 ", "🆕 Update Available ", "🆕 Доступно обновление ")) + app.availableUpdateVersion);
