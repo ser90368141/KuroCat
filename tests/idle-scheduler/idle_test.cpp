@@ -1,6 +1,6 @@
 // Idle action scheduler test (Linux): steps CatPhysics on a simulated clock (one frame per step,
 // no sleeping), with no window and no input devices.
-//   g++ -std=c++17 -O2 -Wall -Wextra -I linux/src tests/idle-scheduler/idle_test.cpp \
+//   g++ -std=c++17 -O2 -Wall -Wextra -I linux/src tests/idle-scheduler/idle_test.cpp
 //       $(pkg-config --cflags --libs gtk+-3.0 cairo x11 xi) -lpthread -o idle_test && ./idle_test
 #include <cmath>
 #include <cstdio>
