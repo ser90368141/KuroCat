@@ -6,6 +6,8 @@
 //                       wake-black.png, play-black.png, and the same six for orangeWhite
 //     each skin      -> <name>-groom.png, <name>-look.png, <name>-knead.png, <name>-sneeze.png,
 //                       <name>-wake.png, <name>-play.png
+//     dream storyboard -> dream-black.png, dream-orangeWhite.png and <name>-dream.png
+//                       (6 dreams x 6 moments grid, t = 0.3 .. 6.6)
 // Each sheet is 7 columns of 360 x 320 cells showing t = 0.0 .. in steps:
 // groom sheets 27 frames (0.2 s steps, t = 0.0 .. 5.2), look-around sheets 14 frames (0.2 s),
 // knead sheets 23 frames (0.2 s, t = 0.0 .. 4.4), sneeze sheets 19 frames (0.1 s, t = 0.0 .. 1.8),
@@ -160,6 +162,66 @@ static bool renderSheet(const std::string& path, int frames, FrameSetup setup,
     return st == CAIRO_STATUS_SUCCESS;
 }
 
+// Dream storyboard: rows are dreams, columns are moments of the dream.
+static constexpr int kDreamCols = 6;
+static constexpr double kDreamTimes[kDreamCols] = {0.3, 0.9, 2.0, 3.5, 5.0, 6.6};
+static const DreamKind kDreamKinds[] = {DreamKind::Fish, DreamKind::Mouse, DreamKind::Butterfly,
+                                        DreamKind::Yarn, DreamKind::Food, DreamKind::Vacuum};
+static const char* const kDreamNames[] = {"fish", "mouse", "butterfly", "yarn", "food", "vacuum"};
+
+static void setupDream(CatPhysics& p, DreamKind kind, float t) {
+    DreamFrame f = CatPhysics::dreamAt(kind, t);
+    p.sleepiness = 1.0f;
+    p.lieIntensity.value = 1.0f;
+    p.headPitch.value = 0.3f;
+    p.earFold.value = 0.25f + f.earFold;
+    p.earTwitch.value = f.earTwitch;
+    p.dreamKind = kind;
+    p.dreamTime = t;
+    p.yawnAmount = f.mouth;
+    p.groomTongue = f.tongue;
+    p.sleepTailTwitch = f.tailTwitch;
+    p.droolAmount = f.drool;
+}
+
+static bool renderDreamSheet(const std::string& path, const CatSettings& settings, const SkinSpec& skin) {
+    constexpr int rows = (int)(sizeof kDreamKinds / sizeof kDreamKinds[0]);
+    const int w = kDreamCols * kCellW, h = rows * kCellH;
+    cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_t* cr = cairo_create(s);
+    cairo_set_source_rgb(cr, 0.82, 0.82, 0.82);
+    cairo_paint(cr);
+    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 12.0);
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < kDreamCols; ++col) {
+            const double t = kDreamTimes[col];
+            const double x0 = col * kCellW, y0 = row * kCellH;
+            cairo_save(cr);
+            cairo_translate(cr, x0, y0);
+            cairo_rectangle(cr, 0, 0, kCellW, kCellH);
+            cairo_clip(cr);
+            CatPhysics p;
+            p.time = 0.7f;
+            p.tailPhase = 0.9f;
+            setupDream(p, kDreamKinds[row], (float)t);
+            CatRenderer::draw(cr, p, settings, skin);
+            cairo_restore(cr);
+
+            char label[32];
+            std::snprintf(label, sizeof label, "%s t=%.1f", kDreamNames[row], t);
+            cairo_set_source_rgb(cr, 0.10, 0.10, 0.10);
+            cairo_move_to(cr, x0 + 6.0, y0 + 14.0);
+            cairo_show_text(cr, label);
+        }
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(s);
+    cairo_status_t st = cairo_surface_write_to_png(s, path.c_str());
+    cairo_surface_destroy(s);
+    return st == CAIRO_STATUS_SUCCESS;
+}
+
 // File-name stem of a skin path: "dir/siamese.kurocat" -> "siamese".
 static std::string skinName(const std::string& path) {
     std::string name = path.substr(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
@@ -195,6 +257,14 @@ int main(int argc, char** argv) {
     if (!renderSheet(out + "/wake-orangeWhite.png", kWakeFrames, setupWakeGrump, settings, builtInSkin(CatCoatTheme::OrangeWhite), 0.1)) return 1;
     if (!renderSheet(out + "/play-orangeWhite.png", kPlayFrames, setupPlayMouse, settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
 
+    // Dream storyboards: black coat, then orange-white (same settings as above).
+    settings.coatTheme = CatCoatTheme::ClassicBlack;
+    settings.eyeTheme = EyeColorTheme::NeonChartreuse;
+    if (!renderDreamSheet(out + "/dream-black.png", settings, builtInSkin(CatCoatTheme::ClassicBlack))) return 1;
+    settings.coatTheme = CatCoatTheme::OrangeWhite;
+    settings.eyeTheme = EyeColorTheme::ReferenceHazel;
+    if (!renderDreamSheet(out + "/dream-orangeWhite.png", settings, builtInSkin(CatCoatTheme::OrangeWhite))) return 1;
+
     // Extra skins from the command line, all with soft amber eyes.
     for (int i = 2; i < argc; ++i) {
         SkinSpec skin;
@@ -213,6 +283,7 @@ int main(int argc, char** argv) {
         if (!renderSheet(out + "/" + name + "-sneeze.png", kSneezeFrames, setupSneeze, skinSettings, skin, 0.1)) return 1;
         if (!renderSheet(out + "/" + name + "-wake.png", kWakeFrames, setupWakeGrump, skinSettings, skin, 0.1)) return 1;
         if (!renderSheet(out + "/" + name + "-play.png", kPlayFrames, setupPlayMouse, skinSettings, skin)) return 1;
+        if (!renderDreamSheet(out + "/" + name + "-dream.png", skinSettings, skin)) return 1;
     }
 
     std::printf("rendered groom (%d frames), look-around (%d frames), knead (%d frames), sneeze (%d frames), "
