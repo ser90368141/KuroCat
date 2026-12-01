@@ -19,6 +19,7 @@ static const char* nameOf(IdleAction a) {
     case IdleAction::LookAround: return "look";
     case IdleAction::Knead: return "knead";
     case IdleAction::Sneeze: return "sneeze";
+    case IdleAction::PlayMouse: return "play";
     default: return "none";
     }
 }
@@ -62,6 +63,8 @@ static void testDebugOnly(IdleAction a) {
     double startedAt = -1.0, endedAt = -1.0;
     bool sawGlow = false, sawKeycap = false, sawGroomPaw = false;
     size_t maxSparkles = 0;
+    float maxMouseShift = 0.0f;
+    bool sawPawOnMouse = false;
     while (s.t() < 12.0 && endedAt < 0.0) {
         s.step();
         bool on = s.physics.idleAction() == a;
@@ -71,6 +74,8 @@ static void testDebugOnly(IdleAction a) {
         sawKeycap |= !s.physics.floatingKeycaps.empty();
         sawGroomPaw |= s.physics.rightPawGrooming;
         maxSparkles = std::max(maxSparkles, s.physics.sparkles.size());
+        maxMouseShift = std::max(maxMouseShift, std::fabs(s.physics.mouseOffset.point().x));
+        sawPawOnMouse |= s.physics.leftPawOnMouse;
     }
     CHECK(startedAt > 2.9 && startedAt < 3.2, "%s started at %.2f s, expected ~3 s", nameOf(a), startedAt);
     double expected = CatPhysics::idleActionDuration(a);
@@ -81,11 +86,17 @@ static void testDebugOnly(IdleAction a) {
     else CHECK(!sawGlow, "%s lit a key", nameOf(a));
     if (a == IdleAction::Groom) CHECK(sawGroomPaw, "groom never raised the grooming paw");
     if (a == IdleAction::Sneeze || a == IdleAction::Knead) CHECK(maxSparkles > 0, "%s made no sparkles", nameOf(a));
+    if (a == IdleAction::PlayMouse) {
+        CHECK(maxMouseShift > 8.0f, "play never swatted the desk mouse away (max shift %.1f)", maxMouseShift);
+        CHECK(sawPawOnMouse, "play never put the paw on the mouse");
+        s.run(1.0);
+        CHECK(std::fabs(s.physics.mouseOffset.point().x) < 1.5f, "desk mouse not back home after play");
+    }
 }
 
 // Random mode: timing windows, at most one groom per idle stretch, every action gets picked.
 static void testRandomSchedule() {
-    int counts[5] = {};
+    int counts[6] = {};
     for (int episode = 0; episode < 150; ++episode) {
         Sim s;
         s.input();
@@ -110,11 +121,12 @@ static void testRandomSchedule() {
         }
         CHECK(grooms <= 1, "%d grooms in one idle stretch", grooms);
     }
-    for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze })
+    for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze, IdleAction::PlayMouse })
         CHECK(counts[(int)a] > 0, "%s was never picked", nameOf(a));
-    std::printf("picks over 150 idle stretches: groom %d, look %d, knead %d, sneeze %d\n",
+    std::printf("picks over 150 idle stretches: groom %d, look %d, knead %d, sneeze %d, play %d\n",
                 counts[(int)IdleAction::Groom], counts[(int)IdleAction::LookAround],
-                counts[(int)IdleAction::Knead], counts[(int)IdleAction::Sneeze]);
+                counts[(int)IdleAction::Knead], counts[(int)IdleAction::Sneeze],
+                counts[(int)IdleAction::PlayMouse]);
 }
 
 // Input interrupts the running action, the pose eases back and the grooming paw leaves the face.
@@ -137,7 +149,7 @@ static void testInputInterrupts(IdleAction a) {
 // Nothing starts when every action is switched off or on a non-standard render style.
 static void testDisabled() {
     Sim off;
-    off.settings.idleGrooming = off.settings.idleLookAround = off.settings.idleKnead = off.settings.idleSneeze = false;
+    off.settings.idleGrooming = off.settings.idleLookAround = off.settings.idleKnead = off.settings.idleSneeze = off.settings.idlePlayMouse = false;
     off.input();
     bool any = false;
     while (off.t() < 40.0) { off.step(); any |= off.physics.idleAction() != IdleAction::None; }
@@ -197,16 +209,86 @@ static void testWakeGrump() {
     CHECK(!light.physics.wakeGrumpActive(), "grump after a light doze");
 }
 
+// A cursor creeping slowly near the head gets stalked, then pounced at when it stops.
+static void moveCursor(Sim& s, Pt pos, Pt vel) {
+    s.engine.lastCursorPos = pos;
+    s.engine.mouseVelocity = vel;
+    s.engine.lastMouseMoveTime = nowSeconds();
+}
+
+static void testCursorPounce() {
+    Sim s;                                   // window at (0,0), 360 wide: screen px == canvas px
+    s.input();
+    s.run(0.5);
+    double angle = -2.4;                     // ends up and to the right of the head
+    int maxStage = 0;
+    double end = s.t() + 1.6;
+    while (s.t() < end) {                    // circle 100 px from the head at ~100 px/s
+        angle += kDt * 1.0;
+        Pt pos = { 184.0f + 100.0f * (float)std::cos(angle), 124.0f + 100.0f * (float)std::sin(angle) };
+        Pt vel = { -100.0f * (float)std::sin(angle), 100.0f * (float)std::cos(angle) };
+        moveCursor(s, pos, vel);
+        s.step();
+        maxStage = std::max(maxStage, s.physics.pounceStage());
+    }
+    CHECK(maxStage >= 1, "a creeping cursor was not stalked");
+    Pt still = s.engine.lastCursorPos;
+    float startDist = std::hypot(s.physics.rightPaw.point().x - still.x, s.physics.rightPaw.point().y - still.y);
+    float minDist = startDist;
+    bool sawFrontPaw = false;
+    end = s.t() + 2.0;
+    while (s.t() < end) {                    // the cursor freezes: wiggle, then pounce
+        moveCursor(s, still, { 0.0f, 0.0f });
+        s.step();
+        maxStage = std::max(maxStage, s.physics.pounceStage());
+        sawFrontPaw |= s.physics.rightPawGrooming;
+        minDist = std::min(minDist, std::hypot(s.physics.rightPaw.point().x - still.x, s.physics.rightPaw.point().y - still.y));
+    }
+    CHECK(maxStage >= 3, "no pounce after the cursor froze (max stage %d)", maxStage);
+    CHECK(sawFrontPaw, "the pounce did not bring the paw to the front layer");
+    CHECK(minDist < startDist - 20.0f, "the paw did not lunge at the cursor (%.1f -> %.1f)", startDist, minDist);
+    CHECK(s.physics.pounceStage() == 0, "still hunting 2 s after the pounce started (stage %d)", s.physics.pounceStage());
+
+    Sim shake;                               // fast shaking is the old hunt mode, not stalking
+    shake.input();
+    shake.run(0.5);
+    int shakeStage = 0;
+    end = shake.t() + 1.6;
+    while (shake.t() < end) {
+        moveCursor(shake, { 284.0f, 124.0f }, { 2500.0f, 0.0f });
+        shake.step();
+        shakeStage = std::max(shakeStage, shake.physics.pounceStage());
+    }
+    CHECK(shakeStage == 0, "fast shaking started a stalk");
+
+    Sim off;
+    off.settings.cursorHunt = false;
+    off.input();
+    off.run(0.5);
+    int offStage = 0;
+    angle = 0.0;
+    end = off.t() + 1.6;
+    while (off.t() < end) {
+        angle += kDt * 1.0;
+        moveCursor(off, { 184.0f + 100.0f * (float)std::cos(angle), 124.0f + 100.0f * (float)std::sin(angle) },
+                   { -100.0f * (float)std::sin(angle), 100.0f * (float)std::cos(angle) });
+        off.step();
+        offStage = std::max(offStage, off.physics.pounceStage());
+    }
+    CHECK(offStage == 0, "stalked with cursorHunt off");
+}
+
 int main() {
     testStartsWithoutAnyInput();   // first: relies on the clock's epoch
-    for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze }) {
+    for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze, IdleAction::PlayMouse }) {
         testDebugOnly(a);
         testInputInterrupts(a);
     }
     testRandomSchedule();
     testDisabled();
     testWakeGrump();
+    testCursorPounce();
     if (failures) { std::printf("idle scheduler: %d failure(s)\n", failures); return 1; }
-    std::printf("PASS: idle scheduler — launch start, per-action timing, random schedule, interrupts, toggles, wake grump\n");
+    std::printf("PASS: idle scheduler — launch start, per-action timing, random schedule, interrupts, toggles, wake grump, mouse play, cursor pounce\n");
     return 0;
 }
