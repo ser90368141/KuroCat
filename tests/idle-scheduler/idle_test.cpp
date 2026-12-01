@@ -278,6 +278,48 @@ static void testCursorPounce() {
     CHECK(offStage == 0, "stalked with cursorHunt off");
 }
 
+// Deep sleep brings dreams (several kinds, no Z while one shows); waking ends them; the toggle works.
+static size_t countSleepZ(const CatPhysics& p) {
+    size_t n = 0;
+    for (const auto& sp : p.sparkles) n += sp.isSleepZ ? 1 : 0;
+    return n;
+}
+
+static void testDreams() {
+    Sim s;
+    s.input();
+    s.run(100.0);
+    CHECK(s.physics.sleepiness > 0.9f, "not in deep sleep after 100 s (sleepiness %.2f)", s.physics.sleepiness);
+    bool seen[7] = {};
+    bool sawBubble = false, zDuringDream = false;
+    double end = s.t() + 120.0;
+    while (s.t() < end) {
+        size_t zBefore = countSleepZ(s.physics);
+        s.step();
+        if (s.physics.dreamKind != DreamKind::None) {
+            seen[(int)s.physics.dreamKind] = true;
+            if (countSleepZ(s.physics) > zBefore) zDuringDream = true;
+            sawBubble |= CatPhysics::dreamAt(s.physics.dreamKind, s.physics.dreamTime).bubble > 0.9f;
+        }
+    }
+    int distinct = 0;
+    for (int i = 1; i < 7; ++i) distinct += seen[i] ? 1 : 0;
+    CHECK(sawBubble, "no dream bubble in 120 s of deep sleep");
+    CHECK(distinct >= 3, "only %d kinds of dream in 120 s", distinct);
+    CHECK(!zDuringDream, "sleep Z appeared while a dream bubble was showing");
+    s.input();
+    s.run(0.3);
+    CHECK(s.physics.dreamKind == DreamKind::None, "still dreaming after waking up");
+
+    Sim off;
+    off.settings.sleepDreams = false;
+    off.input();
+    bool dreamt = false;
+    double offEnd = off.t() + 160.0;
+    while (off.t() < offEnd) { off.step(); dreamt |= off.physics.dreamKind != DreamKind::None; }
+    CHECK(!dreamt, "dreamt with sleepDreams off");
+}
+
 int main() {
     testStartsWithoutAnyInput();   // first: relies on the clock's epoch
     for (IdleAction a : { IdleAction::Groom, IdleAction::LookAround, IdleAction::Knead, IdleAction::Sneeze, IdleAction::PlayMouse }) {
@@ -288,7 +330,8 @@ int main() {
     testDisabled();
     testWakeGrump();
     testCursorPounce();
+    testDreams();
     if (failures) { std::printf("idle scheduler: %d failure(s)\n", failures); return 1; }
-    std::printf("PASS: idle scheduler — launch start, per-action timing, random schedule, interrupts, toggles, wake grump, mouse play, cursor pounce\n");
+    std::printf("PASS: idle scheduler — launch start, per-action timing, random schedule, interrupts, toggles, wake grump, mouse play, cursor pounce, dreams\n");
     return 0;
 }
