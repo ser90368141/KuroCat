@@ -393,6 +393,18 @@ struct GroomFrame {
     float headYaw = 0.0f, headPitch = 0.0f, headTilt = 0.0f; // target head pose at amount = 1
 };
 
+// Short things the cat does on its own while the user is away (see the idle scheduler in step()).
+enum class IdleAction { None, Groom, LookAround };
+
+// Head / gaze / ear / pupil pose an idle action asks for; blended over the normal pose by `amount`.
+struct IdlePose {
+    float amount = 0.0f;
+    float headYaw = 0.0f, headPitch = 0.0f, headTilt = 0.0f;
+    float gazeX = 0.0f, gazeY = 0.0f;
+    float earFold = 0.0f;  // < 0 perks the ears up
+    float pupil = 1.0f;
+};
+
 class CatPhysics {
 public:
     static constexpr float GroomDuration = 5.2f;
@@ -419,6 +431,40 @@ public:
         f.headYaw   = 0.18f + 0.04f * f.wipe;
         f.headTilt  = 0.04f + 0.26f * f.wipe;
         return f;
+    }
+
+    static IdlePose groomPose(const GroomFrame& f) {
+        IdlePose p;
+        p.amount = f.amount;
+        p.headYaw = f.headYaw; p.headPitch = f.headPitch; p.headTilt = f.headTilt;
+        p.gazeX = 0.25f; p.gazeY = 0.80f;   // looking down at the paw
+        return p;
+    }
+
+    static constexpr float LookAroundDuration = 2.6f;
+    static constexpr float LookSecondTurnAt = 1.1f;
+
+    // "Heard something": snap the head to `side` (+1 = canvas right, -1 = left), hold,
+    // glance shorter to the other side, then settle back.
+    static IdlePose lookAroundAt(float t, float side) {
+        auto ss = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+        IdlePose p;
+        if (t <= 0.0f || t >= LookAroundDuration) return p;
+        p.amount = t < 0.15f ? ss(t / 0.15f) : (t > 2.1f ? ss((LookAroundDuration - t) / 0.5f) : 1.0f);
+        float k = ss((t - LookSecondTurnAt) / 0.3f);          // 0 -> 1 across the second turn
+        float dir = side * (1.0f - k) - side * 0.6f * k;
+        p.headYaw = 0.85f * dir;
+        p.headPitch = -0.12f;      // chin up a little: alert
+        p.headTilt = 0.08f * dir;  // curious head cock
+        p.gazeX = 0.95f * dir;
+        p.gazeY = -0.10f;
+        p.earFold = -0.22f;        // ears perked
+        p.pupil = 1.12f;
+        return p;
+    }
+
+    static float idleActionDuration(IdleAction a) {
+        return a == IdleAction::Groom ? GroomDuration : a == IdleAction::LookAround ? LookAroundDuration : 0.0f;
     }
 
     // Canvas-space target for the grooming (right) paw.
@@ -589,11 +635,13 @@ public:
 
     // Idle grooming (Linux experiment). Renderer reads these.
     bool rightPawGrooming = false;  // right paw belongs to grooming: drawn in front of the face
-    float groomAmount = 0.0f;
+    IdlePose idlePose;              // pose of the running idle action; amount eases to 0 after it
     float groomTongue = 0.0f;
     float groomEyeCloseNear = 0.0f; // right eye (paw side)
     float groomEyeCloseFar = 0.0f;  // left eye
-    bool groomDebugFast = false;    // KUROCAT_DEBUG_GROOM: start after 3 s idle and repeat
+    bool idleDebugFast = false;     // KUROCAT_DEBUG_IDLE: first action after 3 s idle, then every 3 s
+    IdleAction idleDebugOnly = IdleAction::None;  // KUROCAT_DEBUG_IDLE=groom|look: only this action
+    bool isGrooming() const { return idleAction_ == IdleAction::Groom; }
     float yawnTimer_ = 0.0f;
     bool isYawning_ = false;
     bool hasYawnedThisIdle_ = false;
@@ -1005,8 +1053,9 @@ public:
             sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
         }
 
-        // Idle grooming: once per idle stretch, lick the right paw and wash the face.
-        bool groomAllowed = settings.idleGrooming && renderStyle == SkinRenderStyle::Standard
+        // Idle actions: while the user is away the cat now and then does one short thing on its own
+        // (groom, look around). Any input or another state interrupts it and the pose eases back.
+        bool idleAllowed = renderStyle == SkinRenderStyle::Standard
             && activeKeys.empty() && !isScruffDragging_ && scruffDrag.value < 0.02f
             && !gamepadConnected() && !isSkinSwapping()
             && !isCurrentlyPetting_ && petHeadIntensity < 0.05f && petBodyIntensity < 0.05f
@@ -1014,32 +1063,44 @@ public:
             && sleepiness < 0.10f && lieIntensity.value < 0.05f && !isYawning_ && musicIntensity < 0.05f;
         if (idleSec < 5.0) {
             groomDoneThisIdle_ = false;
-            groomTriggerAt_ = groomDebugFast ? 3.0f : randRange(12.0f, 30.0f);
-            groomPlanned_ = groomDebugFast || randRange(0.0f, 1.0f) < 0.7f;
+            nextIdleActionAt_ = idleDebugFast ? 3.0f : randRange(8.0f, 16.0f);
         }
-        if (!isGrooming_ && groomAllowed && groomPlanned_ && !groomDoneThisIdle_
-            && idleSec >= groomTriggerAt_ && idleSec < 36.0) {
-            isGrooming_ = true;
-            groomDoneThisIdle_ = true;
-            groomTimer_ = 0.0f;
-        }
-        if (isGrooming_) {
-            groomTimer_ += dt;
-            if (!groomAllowed || idleSec < 1.0) {
-                isGrooming_ = false;                       // interrupted by input or another state
-            } else if (groomTimer_ >= GroomDuration) {
-                isGrooming_ = false;
-                if (groomDebugFast) { groomDoneThisIdle_ = false; groomTriggerAt_ = (float)idleSec + 3.0f; }
+        if (idleAction_ != IdleAction::None) {
+            float prevT = idleActionTimer_;
+            idleActionTimer_ += dt;
+            if (!idleAllowed || idleSec < 1.0) {
+                idleAction_ = IdleAction::None;            // interrupted by input or another state
+            } else if (idleActionTimer_ >= idleActionDuration(idleAction_)) {
+                idleAction_ = IdleAction::None;
+                nextIdleActionAt_ = (float)idleSec + (idleDebugFast ? 3.0f : randRange(6.0f, 12.0f));
+            } else if (idleAction_ == IdleAction::LookAround
+                       && prevT < LookSecondTurnAt && idleActionTimer_ >= LookSecondTurnAt) {
+                earTwitch.velocity -= lookSide_ * 5.0f;   // ear flick on the second turn
             }
         }
-        if (isGrooming_) {
-            groomFrame_ = groomFrameAt(groomTimer_);
-            groomAmount = groomFrame_.amount;
+        if (idleAction_ == IdleAction::None && idleAllowed && idleSec >= nextIdleActionAt_ && idleSec < 36.0) {
+            IdleAction pick = pickIdleAction(settings);
+            if (pick == IdleAction::None) {
+                nextIdleActionAt_ = (float)idleSec + 5.0f;
+            } else {
+                idleAction_ = pick;
+                idleActionTimer_ = 0.0f;
+                if (pick == IdleAction::Groom) groomDoneThisIdle_ = true;
+                if (pick == IdleAction::LookAround) {
+                    lookSide_ = randRange(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f;
+                    earTwitch.velocity += lookSide_ * 5.0f;   // ear flick on the first turn
+                }
+            }
+        }
+        if (idleAction_ == IdleAction::Groom) {
+            groomFrame_ = groomFrameAt(idleActionTimer_);
+            idlePose = groomPose(groomFrame_);
             groomTongue = groomFrame_.tongue;
             groomEyeCloseNear = groomFrame_.eyeCloseNear;
             groomEyeCloseFar = groomFrame_.eyeCloseFar;
         } else {
-            groomAmount = std::max(0.0f, groomAmount - dt * 5.0f);
+            if (idleAction_ == IdleAction::LookAround) idlePose = lookAroundAt(idleActionTimer_, lookSide_);
+            else idlePose.amount = std::max(0.0f, idlePose.amount - dt * 5.0f);   // ease back, keep the last pose
             groomTongue = std::max(0.0f, groomTongue - dt * 8.0f);
             groomEyeCloseNear = std::max(0.0f, groomEyeCloseNear - dt * 5.0f);
             groomEyeCloseFar = std::max(0.0f, groomEyeCloseFar - dt * 5.0f);
@@ -1420,7 +1481,7 @@ public:
                 rightPaw.setTarget(KeyboardLayout::canvasPointForKey(rightKey));
                 rightPawTyping = true;
                 rightPawGrooming = false;
-            } else if (isGrooming_) {
+            } else if (isGrooming()) {
                 rightPaw.setTarget(groomPawTarget(groomFrame_));
                 rightPawTyping = false;
                 rightPawGrooming = true;
@@ -1511,6 +1572,7 @@ public:
         earFold.target = std::max(std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f), pluginEarFold) + sleepiness * 0.25f * (1.0f - 0.45f * classicSleepBlend) - hunt * 0.18f
             + scruff * 0.35f + anger * 0.45f + dizzy * 0.35f;
         earTwitch.target = 0.0f;
+        earFold.target += (idlePose.earFold - earFold.target) * idlePose.amount;
 
         bool wantCoverPaws = pluginPrivacyCover && (pluginPrivacyStyle == 1 || pluginPrivacyStyle == 2);
         float coverTarget = wantCoverPaws ? 1.0f : 0.0f;
@@ -1594,9 +1656,9 @@ public:
             headYaw.target = std::clamp(lookX, -1.0f, 1.0f);
             headPitch.target = std::clamp(lookY + musicNod, -1.0f, 1.0f);
         }
-        if (groomAmount > 0.001f) {
-            headYaw.target += (groomFrame_.headYaw - headYaw.target) * groomAmount;
-            headPitch.target += (groomFrame_.headPitch - headPitch.target) * groomAmount;
+        if (idlePose.amount > 0.001f) {
+            headYaw.target += (idlePose.headYaw - headYaw.target) * idlePose.amount;
+            headPitch.target += (idlePose.headPitch - headPitch.target) * idlePose.amount;
         }
         float headStiff = 88.0f + hunt * 75.0f;
         float headDamp  = 14.5f + hunt * 4.5f;
@@ -1605,20 +1667,21 @@ public:
 
         if (now - lastPetTime_ > 0.28) {
             headTilt.target = bodyTilt.target * 0.45f + headYaw.value * (0.11f + hunt * 0.05f) - headYaw.value * headPitch.value * 0.04f + lie * 0.12f * (1.0f - 0.5f * classicSleepBlend) + musicSway;
+            headTilt.target += idlePose.headTilt * idlePose.amount;
         }
-        headTilt.target += groomFrame_.headTilt * groomAmount;
         headTilt.step(dt, 130.0f, 16.0f);
 
         Pt gaze = { lookX * 0.88f, lookY * 0.85f };
-        if (groomAmount > 0.001f) {
-            gaze.x += (0.25f - gaze.x) * groomAmount;
-            gaze.y += (0.80f - gaze.y) * groomAmount;
+        if (idlePose.amount > 0.001f) {
+            gaze.x += (idlePose.gazeX - gaze.x) * idlePose.amount;
+            gaze.y += (idlePose.gazeY - gaze.y) * idlePose.amount;
         }
         eyeGaze.setTarget(gaze);
         eyeGaze.step(dt, 210.0f + hunt * 80.0f, 21.0f);
 
         if (hindFootActive.value > 0.3f) pupilScale.target = 1.24f;
         else if (now - engine.lastKeyActivityTime > 0.45 && now - engine.lastMouseClickTime > 0.45) pupilScale.target = 1.0f;
+        pupilScale.target += (idlePose.pupil - pupilScale.target) * idlePose.amount;
         pupilScale.step(dt, 150.0f, 18.0f);
 
         if (isBlinking_) {
@@ -1683,12 +1746,23 @@ private:
     bool isCurrentlyPetting_ = false;
     float petSparkleCooldown_ = 0.0f;
     float sleepZCooldown_ = 0.0f;
-    bool isGrooming_ = false;
-    bool groomPlanned_ = false;
+    IdleAction idleAction_ = IdleAction::None;
+    float idleActionTimer_ = 0.0f;
+    float nextIdleActionAt_ = 12.0f;
     bool groomDoneThisIdle_ = false;
-    float groomTimer_ = 0.0f;
-    float groomTriggerAt_ = 20.0f;
+    float lookSide_ = 1.0f;
     GroomFrame groomFrame_;
+
+    IdleAction pickIdleAction(const CatSettings& settings) const {
+        bool canGroom = settings.idleGrooming && (idleDebugFast || !groomDoneThisIdle_);
+        bool canLook = settings.idleLookAround;
+        if (idleDebugOnly == IdleAction::Groom) return canGroom ? IdleAction::Groom : IdleAction::None;
+        if (idleDebugOnly == IdleAction::LookAround) return canLook ? IdleAction::LookAround : IdleAction::None;
+        if (canGroom && canLook) return randRange(0.0f, 1.0f) < 0.35f ? IdleAction::Groom : IdleAction::LookAround;
+        if (canGroom) return IdleAction::Groom;
+        if (canLook) return IdleAction::LookAround;
+        return IdleAction::None;
+    }
     PhysicalKey recentLeftKey_ = PhysicalKey::None;
     double recentLeftTime_ = 0.0;
     PhysicalKey recentRightKey_ = PhysicalKey::None;
