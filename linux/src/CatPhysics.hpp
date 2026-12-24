@@ -12,6 +12,9 @@
 #include <sys/stat.h>
 #include "KeyMap.hpp"
 #include "InputEngine.hpp"
+#ifdef Always
+#undef Always // X11 macro conflicts with kuro_ux::MouseHoldMode::Always.
+#endif
 #include "../../shared/Gamepad.hpp"
 #include "../../shared/OutlineColor.hpp"
 #include "../../shared/SkinSpec.hpp"
@@ -24,7 +27,8 @@ enum class CatCoatTheme : int {
     ClassicBlack = 0,
     Siamese = 1,
     Shorthair = 2,
-    OrangeWhite = 3
+    OrangeWhite = 3,
+    ClaudeBug = 4
 };
 
 enum class KeyboardTheme : int {
@@ -186,7 +190,7 @@ struct CatSettings {
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "highFrameRate") highFrameRate = (std::stoi(v) != 0);
                 else if (k == "scale") scale = std::clamp(std::stof(v), 0.45f, 2.50f);
-                else if (k == "coatTheme") coatTheme = (CatCoatTheme)std::clamp(std::stoi(v), 0, 3);
+                else if (k == "coatTheme") coatTheme = (CatCoatTheme)std::clamp(std::stoi(v), 0, 4);
                 else if (k == "keyboardTheme") keyboardTheme = (KeyboardTheme)std::clamp(std::stoi(v), 0, 2);
                 else if (k == "eyeTheme") eyeTheme = (EyeColorTheme)std::clamp(std::stoi(v), 0, 5);
                 else if (k == "overrideSkinIris") overrideSkinIris = (std::stoi(v) != 0);

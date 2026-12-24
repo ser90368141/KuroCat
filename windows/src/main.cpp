@@ -144,6 +144,7 @@ enum MenuCmd : UINT {
     CMD_PLUGIN_SETTINGS,
     CMD_PLUGIN_OPEN_FOLDER,
     CMD_PLUGIN_OPEN_MARKET,
+    CMD_COAT_CLAUDE,
     CMD_SKIN_SELECT_BASE = 4000,  // + index into AppState::skins.skins
     CMD_PLUGIN_TOGGLE_BASE = 6000,
     CMD_PLUGIN_DELETE_BASE = 7000,
@@ -593,6 +594,7 @@ std::wstring localizedSkinName(int lang, const SkinSpec& skin) {
         if (skin.id == "builtin:0") return pickLang(lang, L"\u7ECF\u5178\u5C0F\u9ED1\u732B", L"Classic Black Cat", L"Классический чёрный кот");
         if (skin.id == "builtin:1") return pickLang(lang, L"\u6316\u7164\u66B9\u7F57\u732B", L"Siamese Cat", L"Сиамский кот");
         if (skin.id == "builtin:2") return pickLang(lang, L"\u7F8E\u77ED\uFF08\u94F6\u864E\u6591\u52A0\u767D\uFF09", L"Silver Tabby Shorthair", L"Серебристый табби с белым");
+        if (skin.id == "builtin:claude") return pickLang(lang, L"Claude 小虫", L"Claude Bug", L"Жук Claude");
         if (skin.id == "builtin:3") return pickLang(lang, L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот");
     }
     return utf8ToWide(skin.name);
@@ -4251,22 +4253,23 @@ void rebuildCombosAndSync(AppState& app) {
     const int lang = app.settings.language;
     auto tr = [&](const wchar_t* zh, const wchar_t* eng, const wchar_t* ru) -> const wchar_t* { return pickLang(lang, zh, eng, ru); };
 
-    // Coat / Skin combo (4 built-in + imported)
+    // Coat / Skin combo (5 built-in + imported)
     HWND coatCb = GetDlgItem(hwnd, ID_COAT_COMBO);
     if (coatCb) {
         SendMessageW(coatCb, CB_RESETCONTENT, 0, 0);
-        const wchar_t* builtins[4] = {
+        const wchar_t* builtins[5] = {
             tr(L"\u7ECF\u5178\u5C0F\u9ED1\u732B", L"Classic Black Cat", L"Классический чёрный кот"),
             tr(L"\u6316\u7164\u66B9\u7F57\u732B", L"Siamese Cat", L"Сиамский кот"),
             tr(L"\u7F8E\u77ED\u94F6\u864E\u6591", L"Silver Tabby Shorthair", L"Серебристый табби с белым"),
-            tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот")
+            tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот"),
+            tr(L"Claude 小虫", L"Claude Bug", L"Жук Claude")
         };
-        for (int i = 0; i < 4; ++i) SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)builtins[i]);
-        int sel = std::clamp((int)app.settings.coatTheme, 0, 3);
+        for (int i = 0; i < 5; ++i) SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)builtins[i]);
+        int sel = app.settings.coatTheme == CatCoatTheme::ClaudeBug ? 4 : std::clamp((int)app.settings.coatTheme, 0, 3);
         for (size_t i = 0; i < app.skins.skins.size(); ++i) {
             SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)utf8ToWide(app.skins.displayName(app.skins.skins[i])).c_str());
             if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) {
-                sel = 4 + (int)i;
+                sel = 5 + (int)i;
             }
         }
         SendMessageW(coatCb, CB_SETCURSEL, (WPARAM)sel, 0);
@@ -4991,17 +4994,18 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 }
                 if (id == ID_COAT_COMBO) {
                     app->settings.overrideSkinIris = false;
-                    if (sel < 4) {
+                    if (sel < 5) {
                         app->settings.customSkin.clear();
-                        app->settings.coatTheme = (CatCoatTheme)sel;
+                        app->settings.coatTheme = sel == 4 ? CatCoatTheme::ClaudeBug : (CatCoatTheme)sel;
                         switch (app->settings.coatTheme) {
                             case CatCoatTheme::ClassicBlack: app->settings.eyeTheme = EyeColorTheme::NeonChartreuse; break;
                             case CatCoatTheme::Siamese:      app->settings.eyeTheme = EyeColorTheme::SiameseBlue; break;
                             case CatCoatTheme::Shorthair:    app->settings.eyeTheme = EyeColorTheme::ReferenceHazel; break;
                             case CatCoatTheme::OrangeWhite:  app->settings.eyeTheme = EyeColorTheme::WarmAmber; break;
+                            case CatCoatTheme::ClaudeBug:    app->settings.eyeTheme = EyeColorTheme::WarmAmber; break;
                         }
-                    } else if ((size_t)(sel - 4) < app->skins.skins.size()) {
-                        app->settings.customSkin = app->skins.skins[sel - 4].id;
+                    } else if ((size_t)(sel - 5) < app->skins.skins.size()) {
+                        app->settings.customSkin = app->skins.skins[sel - 5].id;
                     }
                     app->settings.saveToRegistry();
                     syncSkinSwapNow(*app);
@@ -6869,7 +6873,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
         SetMenuDefaultItem(menu, CMD_TOGGLE_VISIBLE, FALSE);
     }
 
-    // 3. Cat Skin submenu (4 built-in + imported + Import / Open Skins Folder / Workshop)
+    // 3. Cat Skin submenu (5 built-in + imported + Import / Open Skins Folder / Workshop)
     HMENU coatMenu = CreatePopupMenu();
     bool customActive = app.skins.find(app.settings.customSkin) != nullptr;
     auto coatCheck = [&](CatCoatTheme c) -> UINT { return !customActive && app.settings.coatTheme == c ? MF_CHECKED : 0; };
@@ -6877,6 +6881,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Siamese), CMD_COAT_SIAMESE, tr(L"\u6316\u7164\u66B9\u7F57\u732B", L"Siamese Cat", L"Сиамский кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Shorthair), CMD_COAT_SHORTHAIR, tr(L"\u7F8E\u77ED\uFF08\u94F6\u864E\u6591\u52A0\u767D\uFF09", L"Silver Tabby Shorthair", L"Серебристый табби с белым"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::OrangeWhite), CMD_COAT_ORANGE_WHITE, tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот"));
+    AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::ClaudeBug), CMD_COAT_CLAUDE, tr(L"Claude 小虫", L"Claude Bug", L"Жук Claude"));
     size_t listed = std::min<size_t>(app.skins.skins.size(), CMD_SKIN_RANGE);
     if (listed) AppendMenuW(coatMenu, MF_SEPARATOR, 0, nullptr);
     for (size_t i = 0; i < listed; ++i) {
@@ -7009,6 +7014,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
             app.settings.customSkin.clear();
             app.settings.coatTheme = CatCoatTheme::Siamese;
             app.settings.eyeTheme = EyeColorTheme::SiameseBlue;
+            app.settings.saveToRegistry();
+            syncSkinSwapNow(app);
+            break;
+        case CMD_COAT_CLAUDE:
+            app.settings.overrideSkinIris = false;
+            app.settings.customSkin.clear();
+            app.settings.coatTheme = CatCoatTheme::ClaudeBug;
+            app.settings.eyeTheme = EyeColorTheme::WarmAmber;
             app.settings.saveToRegistry();
             syncSkinSwapNow(app);
             break;

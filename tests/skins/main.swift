@@ -142,7 +142,7 @@ for (name,coat) in [("shorthair",CatCoatTheme.shorthair),("orangeWhite",.orangeW
  save(frame(coat,.softAmber,8,true),name+"-upstream-shoulder.png")
 }
 
-for coat in CatCoatTheme.allCases {
+for coat in CatCoatTheme.allCases where coat != .claudeBug {
  let active = pixels(frame(coat,.softAmber,8)), idle = pixels(frame(coat,.softAmber,9))
  for y in 160..<316 {
   for x in 240..<490 {
@@ -153,7 +153,7 @@ for coat in CatCoatTheme.allCases {
 }
 print("PASS: reaching arms leave the face unchanged across all four skins")
 
-for coat in CatCoatTheme.allCases {
+for coat in CatCoatTheme.allCases where coat != .claudeBug {
  for pose in 1...8 {
   let active=pixels(frame(coat,.referenceHazel,8,false,pose)),idle=pixels(frame(coat,.referenceHazel,9,false,pose))
   let yaw:CGFloat=pose % 2 == 0 ? -1 : 1, tilt:CGFloat=pose % 2 == 0 ? -0.15 : 0.15

@@ -30,7 +30,7 @@ enum class SkinSpace : int { Head = 0, Skull, Body, Tail, LeftEar, RightEar, Lef
 enum class SkinBuild : int { Standard = 0, Sleek };
 enum class SkinHeadSurface : int { Dome = 0, Plane };
 enum class SkinAnchorPoint : int { HeadTop = 0, Face, Neck, TailTip };
-enum class SkinRenderStyle : int { Standard = 0, Douni, Dazed, Beagle };
+enum class SkinRenderStyle : int { Standard = 0, Douni, Dazed, Beagle, ClaudeBug };
 enum class SkinTypingStyle : int { Standard = 0, Douni };
 
 struct SkinPoint { float x = 0, y = 0; };
@@ -124,7 +124,7 @@ struct SkinSpec {
     std::vector<uint8_t> preview;
 
     bool supportsGamepad() const {
-        return renderStyle != SkinRenderStyle::Douni && renderStyle != SkinRenderStyle::Beagle;
+        return renderStyle != SkinRenderStyle::Douni && renderStyle != SkinRenderStyle::Beagle && renderStyle != SkinRenderStyle::ClaudeBug;
     }
     bool colorpoint() const { return palette.points.set; }
     bool hasPartTexture(const char* key) const {

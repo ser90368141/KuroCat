@@ -34,7 +34,7 @@ def load():
         ('domeRadiusX', hs['domeRadiusX']), ('domeRadiusY', hs['domeRadiusY']),
         ('domeDepth', hs['domeDepth']), ('planeDepth', hs['planeDepth']),
         ('lieSquash', bd['lieSquash']), ('squashWiden', bd['squashWiden']), ('lieWiden', bd['lieWiden']),
-    ]
+    ] + [('claudeBug' + key[0].upper() + key[1:], value) for key, value in rig['claudeBug'].items()]
 
 
 def gamepad_shapes(gamepad):

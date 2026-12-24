@@ -20,7 +20,8 @@ enum class CatCoatTheme : int {
     ClassicBlack = 0,
     Siamese = 1,
     Shorthair = 2,
-    OrangeWhite = 3
+    OrangeWhite = 3,
+    ClaudeBug = 6
 };
 
 enum class KeyboardTheme : int {
@@ -216,7 +217,9 @@ struct CatSettings {
         {
             const int rawCoat = static_cast<int>(readDword(L"CoatTheme", 0));
             bool fellBackCoat = false;
-            if (rawCoat < 0 || rawCoat > 3) {
+            if (rawCoat == static_cast<int>(CatCoatTheme::ClaudeBug)) {
+                coatTheme = CatCoatTheme::ClaudeBug;
+            } else if (rawCoat < 0 || rawCoat > 3) {
                 coatTheme = CatCoatTheme::ClassicBlack;
                 fellBackCoat = true;
             } else {

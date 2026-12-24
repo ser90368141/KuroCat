@@ -16,7 +16,7 @@ constexpr float OutgoingDuration = 0.60f;
 constexpr float TotalDuration = IncomingDuration + BumpDuration + OutgoingDuration;
 
 // Douni and Beagle own their full scene, so they keep the instant switch.
-inline bool supports(SkinRenderStyle s) { return s != SkinRenderStyle::Douni && s != SkinRenderStyle::Beagle; }
+inline bool supports(SkinRenderStyle s) { return s != SkinRenderStyle::Douni && s != SkinRenderStyle::Beagle && s != SkinRenderStyle::ClaudeBug; }
 
 struct Pose {
     float newX = 0.0f, oldX = 0.0f;

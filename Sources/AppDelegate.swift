@@ -1578,7 +1578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             CatSettings.shared.eyeTheme = .siameseBlue
         case .shorthair:
             CatSettings.shared.eyeTheme = .referenceHazel
-        case .orangeWhite:
+        case .orangeWhite, .claudeBug:
             CatSettings.shared.eyeTheme = .warmAmber
         }
         purgeSkinCachesIfNeeded()

@@ -37,6 +37,7 @@ extension CatCoatTheme {
         case .siamese: return L(rawValue, "Siamese Cat", "Сиамский кот")
         case .shorthair: return L(rawValue, "Silver Tabby Shorthair", "Серебристый табби с белым")
         case .orangeWhite: return L(rawValue, "Orange & White Cat", "Рыже-белый кот")
+        case .claudeBug: return L(rawValue, "Claude Bug", "Жук Claude")
         }
     }
 }
@@ -80,6 +81,7 @@ enum CatCoatTheme: String, CaseIterable {
     case siamese = "挖煤暹罗猫"
     case shorthair = "美短（银虎斑加白）"
     case orangeWhite = "橘白猫"
+    case claudeBug = "Claude 小虫"
 }
 
 enum EyeColorTheme: String, CaseIterable {
@@ -2334,11 +2336,11 @@ enum SkinSpace: String { case head, skull, body, tail, leftEar, rightEar, leftAr
 enum SkinBuild: String { case standard, sleek }
 enum SkinHeadSurface: String { case dome, plane }
 enum SkinAnchorPoint: String { case headTop, face, neck, tailTip }
-enum SkinRenderStyle: String { case standard, douni, dazed, beagle }
+enum SkinRenderStyle: String { case standard, douni, dazed, beagle, claudeBug }
 
 extension SkinRenderStyle {
     /// 只有走通用绘制流程的皮肤才能同帧画两只猫（小豆泥 / 比格犬有各自独立场景）。
-    var supportsSkinSwap: Bool { self != .douni && self != .beagle }
+    var supportsSkinSwap: Bool { self != .douni && self != .beagle && self != .claudeBug }
 }
 enum SkinTypingStyle: String { case standard, douni }
 
@@ -2590,6 +2592,7 @@ extension SkinSpec {
         case "builtin:1": return L(name, "Siamese Cat", "Сиамский кот")
         case "builtin:2": return L(name, "Silver Tabby Shorthair", "Серебристый табби с белым")
         case "builtin:3": return L(name, "Orange & White Cat", "Рыже-белый кот")
+        case "builtin:claude": return L(name, "Claude Bug", "Жук Claude")
         default: return name
         }
     }
@@ -2636,7 +2639,7 @@ struct SkinSpec {
         return 0
     }
 
-    var supportsGamepad: Bool { renderStyle != .douni && renderStyle != .beagle }
+    var supportsGamepad: Bool { renderStyle != .douni && renderStyle != .beagle && renderStyle != .claudeBug }
     var colorpoint: Bool { palette.points != nil }
     func partTexture(_ key: String) -> SkinPartTexture? { partTextures[key] }
     static func partSpaceTextureKey(_ space: SkinSpace) -> String? {
@@ -2702,7 +2705,10 @@ struct SkinSpec {
         o.headSurface = .dome; o.shape.pawStagger = 0
         o.marks = CoatPatterns.orangeWhite.map(SkinSpec.skinMark) + tailRings(0xA57543)
         k.idleLegsTinted = false; s.idleLegsTinted = false; h.idleLegsTinted = false; o.idleLegsTinted = false
-        return [.classicBlack: k, .siamese: s, .shorthair: h, .orangeWhite: o]
+        var bug = SkinSpec(id: "builtin:claude", name: "Claude 小虫", builtIn: true)
+        bug.renderStyle = .claudeBug
+        bug.palette.body = .hex(0xD97757)
+        return [.classicBlack: k, .siamese: s, .shorthair: h, .orangeWhite: o, .claudeBug: bug]
     }()
 
     private static func skinMark(_ m: CoatMark) -> SkinMark {
@@ -2901,7 +2907,7 @@ struct SkinSpec {
             guard let ils = il as? String, ils == "legs" || ils == "chest" else { throw fail(L("idleLegs 必须是 \"legs\" 或 \"chest\"", "idleLegs must be \"legs\" or \"chest\"", "idleLegs должно быть \"legs\" или \"chest\"")) }
             spec.idleLegsTinted = ils == "legs"
         }
-        if let rs = root["renderStyle"] as? String, let style = SkinRenderStyle(rawValue: rs) {
+        if let rs = root["renderStyle"] as? String, let style = SkinRenderStyle(rawValue: rs), style != .claudeBug {
             spec.renderStyle = style
         }
         if let ts = root["typingStyle"] as? String, let style = SkinTypingStyle(rawValue: ts) {
@@ -3479,6 +3485,32 @@ enum KuroRig {
     static let lieSquash: CGFloat = 0.42
     static let squashWiden: CGFloat = 0.55
     static let lieWiden: CGFloat = 0.03
+    static let claudeBugCenterY: CGFloat = 164.0
+    static let claudeBugLiftOffset: CGFloat = 22.0
+    static let claudeBugSleepOffset: CGFloat = 20.0
+    static let claudeBugHeadHalfWidth: CGFloat = 60.0
+    static let claudeBugHeadHalfHeight: CGFloat = 40.0
+    static let claudeBugBodyHalfWidth: CGFloat = 80.0
+    static let claudeBugBodyBottom: CGFloat = 74.0
+    static let claudeBugShellHalfWidth: CGFloat = 60.0
+    static let claudeBugShellHalfHeight: CGFloat = 40.0
+    static let claudeBugSideWidth: CGFloat = 20.0
+    static let claudeBugSideHeight: CGFloat = 20.0
+    static let claudeBugEyeOffsetX: CGFloat = 35.0
+    static let claudeBugEyeTopY: CGFloat = -20.0
+    static let claudeBugEyeWidth: CGFloat = 10.0
+    static let claudeBugEyeHeight: CGFloat = 20.0
+    static let claudeBugLegOuterX: CGFloat = 45.0
+    static let claudeBugLegInnerX: CGFloat = 25.0
+    static let claudeBugLegRootY: CGFloat = 32.0
+    static let claudeBugLegWidth: CGFloat = 10.0
+    static let claudeBugLegRestY: CGFloat = 56.0
+    static let claudeBugLegSleepShorten: CGFloat = 24.0
+    static let claudeBugLegDragStretch: CGFloat = 10.0
+    static let claudeBugLegGrid: CGFloat = 4.0
+    static let claudeBugLegIdleBob: CGFloat = 8.0
+    static let claudeBugLegTypingBob: CGFloat = 8.0
+    static let claudeBugLegDragSway: CGFloat = 12.0
 
     static let gamepadHitHalfWidth: CGFloat = 62.0
     static let gamepadHitTop: CGFloat = -28.0

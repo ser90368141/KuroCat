@@ -207,6 +207,13 @@ enum CatRenderer {
             return .permissionPill
         }
         let skin = CatSettings.shared.activeSkin
+        if skin.renderStyle == .claudeBug {
+            let cx = KuroRig.seatX + physics.bodyShiftX.value
+            let cy = KuroRig.claudeBugCenterY + physics.lieIntensity.value * KuroRig.claudeBugSleepOffset - physics.scruffDrag.value * KuroRig.claudeBugLiftOffset
+            if abs(p.x - cx) <= KuroRig.claudeBugHeadHalfWidth && abs(p.y - cy) <= KuroRig.claudeBugHeadHalfHeight { return .head }
+            if abs(p.x - cx) <= KuroRig.claudeBugBodyHalfWidth && p.y > cy && p.y <= cy + KuroRig.claudeBugBodyBottom { return .body }
+            return .none
+        }
         if skin.renderStyle == .douni || skin.renderStyle == .beagle {
             let loaf = max(0, min(1, physics.douniLoafBlend.value))
             let loafS = loaf * loaf * (3.0 - 2.0 * loaf)
@@ -327,7 +334,7 @@ enum CatRenderer {
     }
 
     static func canSplitLayers(physics: CatPhysics, skin: SkinSpec) -> Bool {
-        skin.renderStyle != .douni && skin.renderStyle != .beagle && physics.scruffDrag.value <= 0.005 && !physics.holdsGamepad && physics.skinSwap == nil
+        skin.renderStyle != .douni && skin.renderStyle != .beagle && skin.renderStyle != .claudeBug && physics.scruffDrag.value <= 0.005 && !physics.holdsGamepad && physics.skinSwap == nil
     }
 
     /// Backdrop only (optional green screen + mouse/tablet + keyboard) for split-layer marquee caching.
@@ -402,6 +409,80 @@ enum CatRenderer {
         }
     }
 
+    private static func drawClaudeBug(in ctx: CGContext, physics: CatPhysics) {
+        let cx = KuroRig.seatX + physics.bodyShiftX.value
+        let cy = KuroRig.claudeBugCenterY + physics.lieIntensity.value * KuroRig.claudeBugSleepOffset - physics.scruffDrag.value * KuroRig.claudeBugLiftOffset
+        let sleep = max(0, min(1, physics.lieIntensity.value))
+        let lift = max(0, min(1, physics.scruffDrag.value))
+        let orange = 0xD97757, ink = 0x161310
+        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: Int) {
+            ctx.setFillColor(SkinColor.hex(color).ns.cgColor)
+            ctx.fill(CGRect(x: cx + x, y: cy + y, width: w, height: h))
+        }
+        // Each lower foot owns a quarter of the physical keyboard.
+        let roots = [-KuroRig.claudeBugLegOuterX, -KuroRig.claudeBugLegInnerX,
+                     KuroRig.claudeBugLegInnerX, KuroRig.claudeBugLegOuterX]
+        var targets = Array(repeating: CGPoint.zero, count: roots.count)
+        var strengths = Array(repeating: CGFloat(0), count: roots.count)
+        for (key, value) in physics.keyGlow {
+            let point = KeyboardLayout.canvasPoint(for: key)
+            let glow = max(0, min(1, value))
+            let offset = point.x - KuroRig.seatX
+            var index = 0
+            for i in 1..<roots.count {
+                if abs(offset - roots[i]) < abs(offset - roots[index]) { index = i }
+            }
+            let old = targets[index]
+            if glow > strengths[index] || (glow == strengths[index] &&
+               (point.y < old.y || (point.y == old.y && point.x < old.x))) {
+                targets[index] = point
+                strengths[index] = glow
+            }
+        }
+        if physics.leftPawOnMouse && strengths[0] < 0.05 {
+            targets[0] = physics.leftPaw.point
+            strengths[0] = 1
+        }
+        let awake = (1 - sleep) * (1 - lift)
+        let activity = max(strengths.max() ?? 0, physics.musicIntensity)
+        let grid = KuroRig.claudeBugLegGrid
+        let rootY = KuroRig.claudeBugLegRootY
+        let width = KuroRig.claudeBugLegWidth
+        let half = width / 2
+        for i in roots.indices {
+            let root = roots[i]
+            let phase = CGFloat(i) * .pi / 2
+            let reach = strengths[i] * awake
+            let bob = KuroRig.claudeBugLegIdleBob * (0.5 + 0.5 * sin(physics.time * 3 + phase))
+                    + KuroRig.claudeBugLegTypingBob * activity * max(0, sin(physics.time * 12 + phase))
+            let dragWave = sin(physics.time * 7 + phase)
+            let restY = KuroRig.claudeBugLegRestY - KuroRig.claudeBugLegSleepShorten * sleep + KuroRig.claudeBugLegDragStretch * lift
+            let x = root + (targets[i].x - cx - root) * reach
+                    - lift * KuroRig.claudeBugLegDragSway * (physics.scruffSwing.value + dragWave * 0.5)
+            let y = restY + (targets[i].y - cy - restY) * reach - bob * awake * (1 - reach * 0.75)
+                    + lift * (physics.scruffSwingY.value * 5 + dragWave * 4)
+            let tipX = root + ((x - root) / grid).rounded() * grid
+            let tipY = max(rootY + half, (y / grid).rounded() * grid)
+            let elbowY = rootY + ((tipY - rootY) / (2 * grid)).rounded() * grid
+            rect(root - half, rootY, width, elbowY - rootY + half, orange)
+            rect(min(root, tipX) - half, elbowY - half, abs(tipX - root) + width, width, orange)
+            rect(tipX - half, elbowY - half, width, tipY - elbowY + width, orange)
+        }
+        let shellX = KuroRig.claudeBugShellHalfWidth
+        let shellY = KuroRig.claudeBugShellHalfHeight
+        let sideWidth = KuroRig.claudeBugSideWidth
+        let sideHeight = KuroRig.claudeBugSideHeight
+        rect(-shellX - sideWidth, 0, sideWidth, sideHeight, orange)
+        rect(shellX, 0, sideWidth, sideHeight, orange)
+        rect(-shellX, -shellY, 2 * shellX, 2 * shellY, orange)
+        let gaze = (physics.headYaw.value * 2).rounded() * 4
+        let eyeHeight: CGFloat = physics.effectiveEyeClosure > 0.65 ? 4 : KuroRig.claudeBugEyeHeight
+        let eyeY = KuroRig.claudeBugEyeTopY + (KuroRig.claudeBugEyeHeight - eyeHeight) / 2
+        for x in [-KuroRig.claudeBugEyeOffsetX, KuroRig.claudeBugEyeOffsetX] {
+            rect(x - KuroRig.claudeBugEyeWidth / 2 + gaze, eyeY, KuroRig.claudeBugEyeWidth, eyeHeight, ink)
+        }
+    }
+
     private static func applyCanvasTransform(in ctx: CGContext, flipped: Bool, rotationDeg: CGFloat) {
         if abs(rotationDeg) > 0.05 {
             let rad = rotationDeg * .pi / 180.0
@@ -447,6 +528,30 @@ enum CatRenderer {
         let lie = max(0, min(1, physics.lieIntensity.value))
         let dizzy = max(0, min(1, physics.dizzyIntensity.value))
         let kbSkin = settings.activeKeyboardSkin
+
+        if skin.renderStyle == .claudeBug {
+            if physics.isTabletActive {
+                drawTablet(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
+                drawParkedStylus(in: ctx, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme)
+            } else if physics.isTrackpadActive {
+                drawTrackpad(in: ctx, kbSkin: kbSkin)
+            } else {
+                drawMouse(in: ctx, physics: physics, kbSkin: kbSkin)
+            }
+            drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: settings.eyeTheme,
+                         showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.showsKeyboardMarquee)
+            drawClaudeBug(in: ctx, physics: physics)
+            if physics.musicIntensity > 0.01 {
+                drawMusicHeadphones(in: ctx, center: CGPoint(x: KuroRig.seatX + physics.bodyShiftX.value, y: KuroRig.claudeBugCenterY + lie * KuroRig.claudeBugSleepOffset - scruff * KuroRig.claudeBugLiftOffset), physics: physics, eyeTheme: settings.eyeTheme, skin: skin)
+            }
+            drawSparkles(in: ctx, physics: physics, eyeTheme: settings.eyeTheme, flipped: flipped)
+            drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped, badgeScale: keyBadgeScale)
+            if hasCanvasTransform { ctx.restoreGState() }
+            if showEdit { drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale, rotationDeg: rotationDeg, flipped: flipped) }
+            if !isPreview && showPermissionPill { drawPermissionPill(in: ctx, text: permissionPillText) }
+            ctx.restoreGState()
+            return
+        }
 
         if skin.renderStyle == .beagle {
             drawBeagleScene(
@@ -1417,6 +1522,10 @@ enum CatRenderer {
     }
 
     static func headPosition(_ physics: CatPhysics, skin: SkinSpec) -> CGPoint {
+        if skin.renderStyle == .claudeBug {
+            return CGPoint(x: KuroRig.seatX + physics.bodyShiftX.value,
+                           y: KuroRig.claudeBugCenterY + physics.lieIntensity.value * KuroRig.claudeBugSleepOffset - physics.scruffDrag.value * KuroRig.claudeBugLiftOffset)
+        }
         let headLift: CGFloat = build(skin).headLift
         let scruff = max(0, min(1, physics.scruffDrag.value))
         return CGPoint(

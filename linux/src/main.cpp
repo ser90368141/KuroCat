@@ -510,6 +510,17 @@ static void updateInputShape(LinuxApp& app) {
     if (std::fabs(app.settings.rotationDeg) > 1.0f) {
         cairo_rectangle_int_t rotBox = { (int)(28 * s), (int)(24 * s), (int)(304 * s), (int)(272 * s) };
         cairo_region_union_rectangle(reg, &rotBox);
+    } else if (activeSkin(app).renderStyle == SkinRenderStyle::ClaudeBug) {
+        const float cx = app.settings.flipHorizontal ? CatPhysics::CanvasWidth - kurorig::SeatX : kurorig::SeatX;
+        constexpr float padding = 16.0f; // maximum lateral body shift
+        const float halfWidth = kurorig::ClaudeBugBodyHalfWidth + padding;
+        const float top = kurorig::ClaudeBugCenterY - kurorig::ClaudeBugHeadHalfHeight - kurorig::ClaudeBugLiftOffset;
+        const float bottom = kurorig::ClaudeBugCenterY + kurorig::ClaudeBugSleepOffset + kurorig::ClaudeBugBodyBottom;
+        cairo_rectangle_int_t bugBox = {(int)((cx - halfWidth) * s), (int)(top * s),
+                                        (int)(2 * halfWidth * s), (int)((bottom - top) * s)};
+        cairo_rectangle_int_t kbBox = {(int)(56 * s), (int)(230 * s), (int)(242 * s), (int)(72 * s)};
+        cairo_region_union_rectangle(reg, &bugBox);
+        cairo_region_union_rectangle(reg, &kbBox);
     } else if (activeSkin(app).renderStyle == SkinRenderStyle::Douni || activeSkin(app).renderStyle == SkinRenderStyle::Beagle) {
         int headX = app.settings.flipHorizontal ? (int)(32 * s) : (int)(168 * s);
         cairo_rectangle_int_t headBox = { headX, (int)(64 * s), (int)(160 * s), (int)(120 * s) };
@@ -1538,6 +1549,7 @@ static std::string localizedSkinName(const SkinSpec& skin) {
         if (skin.id == "builtin:0") return T("经典小黑猫", "Classic Black Cat", "Классический чёрный кот");
         if (skin.id == "builtin:1") return T("挖煤暹罗猫", "Siamese Cat", "Сиамский кот");
         if (skin.id == "builtin:2") return T("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым");
+        if (skin.id == "builtin:claude") return T("Claude 小虫", "Claude Bug", "Жук Claude");
         if (skin.id == "builtin:3") return T("橘白猫", "Orange & White Cat", "Рыже-белый кот");
     }
     return skin.name;
@@ -2358,10 +2370,11 @@ static void refreshSettingsWindow(LinuxApp& app) {
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("Claude 小虫", "Claude Bug", "Жук Claude"));
         int sel = (int)app.settings.coatTheme;
         for (size_t i = 0; i < app.skins.skins.size(); ++i) {
             gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), app.skins.skins[i].name.c_str());
-            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) sel = 4 + (int)i;
+            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) sel = 5 + (int)i;
         }
         gtk_combo_box_set_active(GTK_COMBO_BOX(app.setCoatCombo), sel);
     }
@@ -2656,7 +2669,7 @@ static void showSettingsWindow() {
             if (g_app->settingsUpdating) return;
             int idx = gtk_combo_box_get_active(cb);
             if (idx < 0) return;
-            if (idx < 4) {
+            if (idx < 5) {
                 auto coat = (CatCoatTheme)idx;
                 g_app->settings.overrideSkinIris = false;
                 g_app->settings.coatTheme = coat;
@@ -2664,9 +2677,9 @@ static void showSettingsWindow() {
                 g_app->settings.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue :
                     (coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse :
                     (coat == CatCoatTheme::Shorthair ? EyeColorTheme::ReferenceHazel : EyeColorTheme::WarmAmber));
-            } else if ((size_t)(idx - 4) < g_app->skins.skins.size()) {
+            } else if ((size_t)(idx - 5) < g_app->skins.skins.size()) {
                 g_app->settings.overrideSkinIris = false;
-                g_app->settings.customSkin = g_app->skins.skins[idx - 4].id;
+                g_app->settings.customSkin = g_app->skins.skins[idx - 5].id;
             }
             g_app->settings.save();
             syncSkinSwapNow(*g_app);
@@ -3373,56 +3386,52 @@ static void showSettingsWindow() {
             g_app->settings.idleGrooming = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setGroomChk, 0, dr++, 3, 1);
         app.setDreamsChk = gtk_check_button_new_with_label(tr("睡觉会做梦", "Dreams While Asleep", "Видит сны"));
         g_signal_connect(app.setDreamsChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.sleepDreams = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setDreamsChk, 0, dr++, 3, 1);
         app.setCursorHuntChk = gtk_check_button_new_with_label(tr("扑抓鼠标指针", "Pounces at the Cursor", "Ловит курсор"));
         g_signal_connect(app.setCursorHuntChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.cursorHunt = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setCursorHuntChk, 0, dr++, 3, 1);
         app.setPlayMouseChk = gtk_check_button_new_with_label(tr("闲时玩鼠标", "Plays with the Mouse", "Играет с мышкой"));
         g_signal_connect(app.setPlayMouseChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.idlePlayMouse = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setPlayMouseChk, 0, dr++, 3, 1);
         app.setWakeGrumpChk = gtk_check_button_new_with_label(tr("被吵醒会发脾气", "Grumpy When Woken", "Ворчит, когда разбудили"));
         g_signal_connect(app.setWakeGrumpChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.wakeGrump = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setWakeGrumpChk, 0, dr++, 3, 1);
         app.setSneezeChk = gtk_check_button_new_with_label(tr("闲时打喷嚏", "Idle Sneezing", "Чихает без дела"));
         g_signal_connect(app.setSneezeChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.idleSneeze = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setSneezeChk, 0, dr++, 3, 1);
         app.setKneadChk = gtk_check_button_new_with_label(tr("闲时在键盘上踩奶", "Idle Kneading", "Месит клавиатуру без дела"));
         g_signal_connect(app.setKneadChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.idleKnead = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setKneadChk, 0, dr++, 3, 1);
         app.setLookChk = gtk_check_button_new_with_label(tr("闲时东张西望", "Idle Look-Around", "Оглядывается без дела"));
         g_signal_connect(app.setLookChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
             if (g_app->settingsUpdating) return;
             g_app->settings.idleLookAround = gtk_toggle_button_get_active(b);
             g_app->settings.save();
         }), nullptr);
-        gtk_grid_attach(GTK_GRID(dg), app.setLookChk, 0, dr++, 3, 1);
+        attachPair(dg, dr, app.setGroomChk, app.setLookChk);
+        attachPair(dg, dr, app.setKneadChk, app.setSneezeChk);
+        attachPair(dg, dr, app.setWakeGrumpChk, app.setPlayMouseChk);
+        attachPair(dg, dr, app.setCursorHuntChk, app.setDreamsChk);
 
         app.setHighFpsChk = gtk_check_button_new_with_label(tr("高帧率 60fps", "High FPS (60fps)", "60 fps"));
         g_signal_connect(app.setHighFpsChk, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer) {
@@ -4343,6 +4352,7 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         addCoat(tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"), CatCoatTheme::Siamese);
         addCoat(tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"), CatCoatTheme::Shorthair);
         addCoat(tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"), CatCoatTheme::OrangeWhite);
+        addCoat(tr("Claude 小虫", "Claude Bug", "Жук Claude"), CatCoatTheme::ClaudeBug);
         if (!app.skins.skins.empty()) gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
         for (const SkinSpec& s : app.skins.skins) {
             GtkWidget* it = gtk_check_menu_item_new_with_label(s.name.c_str());

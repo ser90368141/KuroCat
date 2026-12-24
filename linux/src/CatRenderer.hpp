@@ -14,6 +14,7 @@
 #include "CatPhysics.hpp"
 #include "../../shared/SkinSpec.hpp"
 #include "../../shared/Rig.hpp"
+#include "../../shared/ClaudeBugLegs.hpp"
 #include "../../shared/PartTextureWarp.hpp"
 #include "../../shared/GamepadTail.hpp"
 #include "../../shared/KeyboardSkinSpec.hpp"
@@ -195,7 +196,7 @@ inline const SkinSpec& builtInSkin(CatCoatTheme coat) {
             }
             return rings;
         };
-        std::vector<SkinSpec> v(4);
+        std::vector<SkinSpec> v(5);
         SkinSpec& k = v[0];
         k.id = "builtin:0"; k.name = "经典小黑猫"; k.builtIn = true;
         k.palette.body = k.palette.legs = k.palette.paws = k.palette.earOuter = k.palette.tail = black;
@@ -235,16 +236,27 @@ inline const SkinSpec& builtInSkin(CatCoatTheme coat) {
         o.headSurface = SkinHeadSurface::Dome; o.shape.pawStagger = 0;
         o.marks = skinMarksFromCoat(orangeWhiteMarks());
         for (auto& m : tailRings(0xA57543)) o.marks.push_back(m);
+        SkinSpec& bug = v[4];
+        bug.id = "builtin:claude"; bug.name = "Claude 小虫"; bug.builtIn = true;
+        bug.renderStyle = SkinRenderStyle::ClaudeBug;
+        bug.palette.body = SkinColor::hex(0xD97757);
         for (SkinSpec& b : v) b.idleLegsTinted = false;
         return v;
     }();
-    int i = std::clamp((int)coat, 0, 3);
+    int i = std::clamp((int)coat, 0, static_cast<int>(CatCoatTheme::ClaudeBug));
     return skins[(size_t)i];
 }
 
 class CatRenderer {
 public:
     static CatHitZone hitTest(Pt p, const CatPhysics& physics, const SkinSpec& skin) {
+        if (skin.renderStyle == SkinRenderStyle::ClaudeBug) {
+            float cx = kurorig::SeatX + physics.bodyShiftX.value;
+            float cy = kurorig::ClaudeBugCenterY + physics.lieIntensity.value * kurorig::ClaudeBugSleepOffset - physics.scruffDrag.value * kurorig::ClaudeBugLiftOffset;
+            if (std::abs(p.x - cx) <= kurorig::ClaudeBugHeadHalfWidth && std::abs(p.y - cy) <= kurorig::ClaudeBugHeadHalfHeight) return CatHitZone::Head;
+            if (std::abs(p.x - cx) <= kurorig::ClaudeBugBodyHalfWidth && p.y > cy && p.y <= cy + kurorig::ClaudeBugBodyBottom) return CatHitZone::Body;
+            return CatHitZone::None;
+        }
         if (skin.renderStyle == SkinRenderStyle::Douni || skin.renderStyle == SkinRenderStyle::Beagle) {
             float loaf = std::clamp(physics.douniLoafBlend.value, 0.0f, 1.0f);
             float loafS = loaf * loaf * (3.0f - 2.0f * loaf);
@@ -417,6 +429,24 @@ public:
         float dizzy = std::clamp(physics.dizzyIntensity.value, 0.0f, 1.0f);
 
         const float badgeScale = kuro_ux::keyBadgeScaleFactor(settings.keyBadgeScalePct);
+        if (skin.renderStyle == SkinRenderStyle::ClaudeBug) {
+            if (physics.isTabletActive) {
+                drawTablet(cr, physics, settings.keyboardTheme, settings.eyeTheme);
+                drawParkedStylus(cr, settings.keyboardTheme, settings.eyeTheme);
+            } else {
+                drawMouse(cr, physics, kbSkin);
+            }
+            drawKeyboard(cr, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal);
+            drawClaudeBug(cr, physics, skin);
+            if (physics.musicIntensity > 0.01f) {
+                drawMusicHeadphones(cr, {kurorig::SeatX + physics.bodyShiftX.value, kurorig::ClaudeBugCenterY + lie * kurorig::ClaudeBugSleepOffset - scruff * kurorig::ClaudeBugLiftOffset}, physics, settings.eyeTheme, skin);
+            }
+            drawSparkles(cr, physics, settings.eyeTheme, settings.flipHorizontal);
+            drawFloatingKeycaps(cr, physics, settings.flipHorizontal, badgeScale);
+            cairo_restore(cr);
+            if (settings.isEditMode) drawEditOverlay(cr, settings.scale, settings.rotationDeg, settings.flipHorizontal);
+            return;
+        }
 
         if (skin.renderStyle == SkinRenderStyle::Beagle) {
             drawBeagleScene(cr, physics, skin, kbSkin, settings);
@@ -486,6 +516,41 @@ public:
 
     // Seated cat body plus dizzy stars; `effects` also draws the shared badges/keycaps/sparkles,
     // which the skin-swap transition paints once on top of both cats.
+    static void drawClaudeBug(cairo_t* cr, const CatPhysics& physics, const SkinSpec&) {
+        const float cx = kurorig::SeatX + physics.bodyShiftX.value;
+        const float cy = kurorig::ClaudeBugCenterY + physics.lieIntensity.value * kurorig::ClaudeBugSleepOffset - physics.scruffDrag.value * kurorig::ClaudeBugLiftOffset;
+        const unsigned int orange = 0xD97757, ink = 0x161310;
+        auto rect = [&](float x, float y, float w, float h, unsigned int color) {
+            cairo_set_source_rgb(cr, ((color >> 16) & 255) / 255.0, ((color >> 8) & 255) / 255.0, (color & 255) / 255.0);
+            cairo_rectangle(cr, cx + x, cy + y, w, h);
+            cairo_fill(cr);
+        };
+        // All four feet bend from their own fixed root under the body.
+        const float rootY = kurorig::ClaudeBugLegRootY;
+        const float width = kurorig::ClaudeBugLegWidth;
+        const float half = width / 2;
+        for (const auto& leg : claude_bug::legPoses(physics, cx, cy)) {
+            const float elbowY = rootY + std::round((leg.tipY - rootY) / (2 * kurorig::ClaudeBugLegGrid)) * kurorig::ClaudeBugLegGrid;
+            rect(leg.rootX - half, rootY, width, elbowY - rootY + half, orange);
+            rect(std::min(leg.rootX, leg.tipX) - half, elbowY - half,
+                 std::abs(leg.tipX - leg.rootX) + width, width, orange);
+            rect(leg.tipX - half, elbowY - half, width, leg.tipY - elbowY + width, orange);
+        }
+        const float shellX = kurorig::ClaudeBugShellHalfWidth;
+        const float shellY = kurorig::ClaudeBugShellHalfHeight;
+        const float sideWidth = kurorig::ClaudeBugSideWidth;
+        const float sideHeight = kurorig::ClaudeBugSideHeight;
+        rect(-shellX - sideWidth, 0, sideWidth, sideHeight, orange);
+        rect(shellX, 0, sideWidth, sideHeight, orange);
+        rect(-shellX, -shellY, 2 * shellX, 2 * shellY, orange);
+        const float gaze = std::round(physics.headYaw.value * 2.0f) * 4.0f;
+        const float eyeHeight = physics.effectiveEyeClosure() > 0.65f ? 4.0f : kurorig::ClaudeBugEyeHeight;
+        const float eyeY = kurorig::ClaudeBugEyeTopY + (kurorig::ClaudeBugEyeHeight - eyeHeight) / 2;
+        for (float x : {-kurorig::ClaudeBugEyeOffsetX, kurorig::ClaudeBugEyeOffsetX}) {
+            rect(x - kurorig::ClaudeBugEyeWidth / 2 + gaze, eyeY, kurorig::ClaudeBugEyeWidth, eyeHeight, ink);
+        }
+    }
+
     static void drawStandardCatAndEffects(cairo_t* cr, const CatPhysics& physics, const CatSettings& settings,
                                           const SkinSpec& skin, bool effects) {
         float breath = std::sin(physics.time * 2.1f) * 1.6f;
