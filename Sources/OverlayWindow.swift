@@ -140,6 +140,7 @@ private struct RenderedPose {
         let pet = max(physics.petHeadIntensity, physics.petBodyIntensity)
         hasEffects = !physics.sparkles.isEmpty
             || !physics.floatingKeycaps.isEmpty || !physics.keyGlow.isEmpty
+            || (skin.renderStyle == .claudeBug && physics.bugLegs.isMoving)
             || !physics.tabletTrail.isEmpty || physics.kbSparkTimer > 0.005
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
             || physics.scruffDizzyIntensity.value > 0.02

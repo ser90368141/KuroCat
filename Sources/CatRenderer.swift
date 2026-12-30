@@ -419,51 +419,30 @@ enum CatRenderer {
             ctx.setFillColor(SkinColor.hex(color).ns.cgColor)
             ctx.fill(CGRect(x: cx + x, y: cy + y, width: w, height: h))
         }
-        // Each lower foot owns a quarter of the physical keyboard.
-        let roots = [-KuroRig.claudeBugLegOuterX, -KuroRig.claudeBugLegInnerX,
-                     KuroRig.claudeBugLegInnerX, KuroRig.claudeBugLegOuterX]
-        var targets = Array(repeating: CGPoint.zero, count: roots.count)
-        var strengths = Array(repeating: CGFloat(0), count: roots.count)
-        for (key, value) in physics.keyGlow {
-            let point = KeyboardLayout.canvasPoint(for: key)
-            let glow = max(0, min(1, value))
-            let offset = point.x - KuroRig.seatX
-            var index = 0
-            for i in 1..<roots.count {
-                if abs(offset - roots[i]) < abs(offset - roots[index]) { index = i }
-            }
-            let old = targets[index]
-            if glow > strengths[index] || (glow == strengths[index] &&
-               (point.y < old.y || (point.y == old.y && point.x < old.x))) {
-                targets[index] = point
-                strengths[index] = glow
-            }
-        }
-        if physics.leftPawOnMouse && strengths[0] < 0.05 {
-            targets[0] = physics.leftPaw.point
-            strengths[0] = 1
-        }
+        // All four feet bend from their own fixed root under the body.
+        // Mirrors claude_bug::legPoses in shared/ClaudeBugLegs.hpp.
+        func hop(_ phase: CGFloat) -> CGFloat { let s = sin(phase); return s * s }
         let awake = (1 - sleep) * (1 - lift)
-        let activity = max(strengths.max() ?? 0, physics.musicIntensity)
-        let grid = KuroRig.claudeBugLegGrid
         let rootY = KuroRig.claudeBugLegRootY
         let width = KuroRig.claudeBugLegWidth
         let half = width / 2
-        for i in roots.indices {
-            let root = roots[i]
+        for (i, leg) in physics.bugLegs.legs.enumerated() {
+            let root = ClaudeBugLegs.roots[i]
             let phase = CGFloat(i) * .pi / 2
-            let reach = strengths[i] * awake
-            let bob = KuroRig.claudeBugLegIdleBob * (0.5 + 0.5 * sin(physics.time * 3 + phase))
-                    + KuroRig.claudeBugLegTypingBob * activity * max(0, sin(physics.time * 12 + phase))
+            let reach = max(0, min(1, leg.reach.value)) * awake
+            // Only standing feet bob; a foot on a key or on the mouse stays planted.
+            let idleBob = KuroRig.claudeBugLegIdleBob * (0.5 + 0.5 * sin(physics.time * 3 + phase))
+            let typingBob = KuroRig.claudeBugLegTypingBob * physics.bugLegs.typing.value * hop(physics.time * 6 + phase)
+            let musicBob = KuroRig.claudeBugLegMusicBob * physics.musicIntensity * hop(physics.musicPhase + phase)
+            let bob = idleBob + typingBob + musicBob
             let dragWave = sin(physics.time * 7 + phase)
             let restY = KuroRig.claudeBugLegRestY - KuroRig.claudeBugLegSleepShorten * sleep + KuroRig.claudeBugLegDragStretch * lift
-            let x = root + (targets[i].x - cx - root) * reach
+            let tipX = root + (leg.x.value - cx - root) * reach
                     - lift * KuroRig.claudeBugLegDragSway * (physics.scruffSwing.value + dragWave * 0.5)
-            let y = restY + (targets[i].y - cy - restY) * reach - bob * awake * (1 - reach * 0.75)
+            let y = restY + (leg.y.value - cy - restY) * reach - bob * awake * (1 - reach)
                     + lift * (physics.scruffSwingY.value * 5 + dragWave * 4)
-            let tipX = root + ((x - root) / grid).rounded() * grid
-            let tipY = max(rootY + half, (y / grid).rounded() * grid)
-            let elbowY = rootY + ((tipY - rootY) / (2 * grid)).rounded() * grid
+            let tipY = max(rootY + half, y)
+            let elbowY = (rootY + tipY) / 2
             rect(root - half, rootY, width, elbowY - rootY + half, orange)
             rect(min(root, tipX) - half, elbowY - half, abs(tipX - root) + width, width, orange)
             rect(tipX - half, elbowY - half, width, tipY - elbowY + width, orange)
@@ -480,6 +459,66 @@ enum CatRenderer {
         let eyeY = KuroRig.claudeBugEyeTopY + (KuroRig.claudeBugEyeHeight - eyeHeight) / 2
         for x in [-KuroRig.claudeBugEyeOffsetX, KuroRig.claudeBugEyeOffsetX] {
             rect(x - KuroRig.claudeBugEyeWidth / 2 + gaze, eyeY, KuroRig.claudeBugEyeWidth, eyeHeight, ink)
+        }
+    }
+
+    /// Pixel headphones and notes; mirrors claude_bug::drawHeadphones in shared/ClaudeBugHeadphones.hpp.
+    private static func drawClaudeBugHeadphones(in ctx: CGContext, physics: CatPhysics, eyeTheme: EyeColorTheme, skin: SkinSpec) {
+        let t = max(0, min(1, physics.musicIntensity))
+        let pop = t * t * (3 - 2 * t)
+        if pop < 0.01 { return }
+        let center = headPosition(physics, skin: skin)
+        let cushion = SkinColor.hex(0xA9573D).ns, body = SkinColor.hex(0x3A322D).ns, light = SkinColor.hex(0x6B5F57).ns
+        let accent = eyeTheme.primaryColor
+        let px = KuroRig.claudeBugHeadphonePixel
+        let drop = (pop - 1) * KuroRig.claudeBugHeadphoneDrop
+        let side = KuroRig.claudeBugShellHalfWidth
+        let top = -KuroRig.claudeBugShellHalfHeight
+        let cupTop = KuroRig.claudeBugHeadphoneCupTop
+        let cupW = KuroRig.claudeBugHeadphoneCupWidth
+        let cupH = KuroRig.claudeBugHeadphoneCupHeight
+        func part(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: NSColor, _ alpha: CGFloat = 1) {
+            ctx.setFillColor(color.withAlphaComponent(alpha * pop).cgColor)
+            ctx.fill(CGRect(x: center.x + x, y: center.y + y + drop, width: w, height: h))
+        }
+        func mirrored(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: NSColor, _ alpha: CGFloat = 1) {
+            part(x, y, w, h, color, alpha)
+            part(-x - w, y, w, h, color, alpha)
+        }
+
+        // Band: a flat bar over the shell that steps down to the cups. Parts overlap to hide scaling seams.
+        part(-side + 2 * px, top - 4 * px, 2 * side - 4 * px, 2 * px, body)
+        part(-side + 2 * px, top - 4 * px, 2 * side - 4 * px, px, light)
+        mirrored(side - 3 * px, top - 3 * px, 4 * px, 2 * px, body)
+        mirrored(side, top - 2 * px, 2 * px, cupTop - top + 3 * px, body)
+        // Cups: cushion against the shell, housing, and a light that pulses with the beat.
+        mirrored(side - px, cupTop + px, 2 * px, cupH - 2 * px, cushion)
+        mirrored(side, cupTop, cupW, cupH, body)
+        mirrored(side, cupTop, cupW, px, light)
+        let beat = sin(physics.musicPhase)
+        mirrored(side + cupW / 2 - px / 2, cupTop + 2 * px, px, cupH - 4 * px, accent, 0.6 + 0.4 * beat * beat)
+
+        // Notes drifting up from the cups.
+        let notes: [(side: CGFloat, offset: CGFloat, twin: Bool)] = [(-1, 0, false), (1, 0.36, true), (-1, 0.68, true)]
+        for note in notes {
+            let raw = (physics.musicPhase * 0.14 + note.offset).truncatingRemainder(dividingBy: 1)
+            let cycle = raw < 0 ? raw + 1 : raw
+            let alpha = min(1, cycle / 0.18) * min(1, (1 - cycle) / 0.26)
+            if alpha < 0.03 { continue }
+            let dot = px * 0.625
+            let sway = sin(cycle * 6.2832 + note.offset * 4) * 5.5
+            let x = note.side * (side + cupW + 3 * px) + sway - (note.twin ? 3.5 : 2) * dot
+            let y = cupTop - 2 * px - cycle * 44
+            func dots(_ col: CGFloat, _ row: CGFloat, _ cols: CGFloat, _ rows: CGFloat) {
+                part(x + col * dot, y + row * dot, cols * dot, rows * dot, accent, alpha)
+            }
+            dots(0, 3, 3, 2)                    // head
+            dots(2, 0.5, 1, 3)                  // stem
+            dots(2, 0, note.twin ? 5 : 2, 1)    // beam or flag
+            if note.twin {
+                dots(4, 3, 3, 2)
+                dots(6, 0.5, 1, 3)
+            }
         }
     }
 
@@ -541,9 +580,7 @@ enum CatRenderer {
             drawKeyboard(in: ctx, physics: physics, kbSkin: kbSkin, eyeTheme: settings.eyeTheme,
                          showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.showsKeyboardMarquee)
             drawClaudeBug(in: ctx, physics: physics)
-            if physics.musicIntensity > 0.01 {
-                drawMusicHeadphones(in: ctx, center: CGPoint(x: KuroRig.seatX + physics.bodyShiftX.value, y: KuroRig.claudeBugCenterY + lie * KuroRig.claudeBugSleepOffset - scruff * KuroRig.claudeBugLiftOffset), physics: physics, eyeTheme: settings.eyeTheme, skin: skin)
-            }
+            drawClaudeBugHeadphones(in: ctx, physics: physics, eyeTheme: settings.eyeTheme, skin: skin)
             drawSparkles(in: ctx, physics: physics, eyeTheme: settings.eyeTheme, flipped: flipped)
             drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped, badgeScale: keyBadgeScale)
             if hasCanvasTransform { ctx.restoreGState() }

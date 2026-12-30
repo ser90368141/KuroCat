@@ -7331,7 +7331,8 @@ void tickAndRender(AppState& app) {
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
                      isClassicBuiltIn,
-                     curSkin.renderStyle == SkinRenderStyle::Beagle);
+                     curSkin.renderStyle == SkinRenderStyle::Beagle,
+                     curSkin.renderStyle == SkinRenderStyle::ClaudeBug);
     const kuro_ux::EffectiveBehavior effUx = kuro_ux::resolveEffectiveBehavior(
         kuro_ux::clampMouseHoldMode(app.settings.mouseHoldMode),
         app.settings.lockGazeCenter,

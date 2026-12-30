@@ -45,10 +45,18 @@
     "legRestY": 56,
     "legSleepShorten": 24,
     "legDragStretch": 10,
-    "legGrid": 4,
     "legIdleBob": 8,
-    "legTypingBob": 8,
-    "legDragSway": 12
+    "legTypingBob": 4,
+    "legMusicBob": 6,
+    "legDragSway": 12,
+    "legKeySpeed": 32,
+    "legMouseSpeed": 14,
+    "legReleaseSpeed": 12,
+    "headphonePixel": 4,
+    "headphoneCupWidth": 16,
+    "headphoneCupHeight": 32,
+    "headphoneCupTop": -34,
+    "headphoneDrop": 14
   },
   "gamepad": {
     "hitHalfWidth": 62,

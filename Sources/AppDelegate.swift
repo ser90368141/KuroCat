@@ -843,6 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hasMotion = hasActiveSparkles || !physics.floatingKeycaps.isEmpty
             || physics.isSkinSwapping
             || !physics.keyGlow.isEmpty || !physics.tabletTrail.isEmpty
+            || (skin.renderStyle == .claudeBug && physics.bugLegs.isMoving)
             || physics.kbSparkTimer > 0.005
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
             || physics.huntIntensity.value > 0.02

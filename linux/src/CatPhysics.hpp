@@ -22,6 +22,7 @@
 #include "../../shared/HuntDizzy.hpp"
 #include "../../shared/UiLanguage.hpp"
 #include "../../shared/UxBehavior.hpp"
+#include "../../shared/ClaudeBugLegs.hpp"
 
 enum class CatCoatTheme : int {
     ClassicBlack = 0,
@@ -903,6 +904,7 @@ public:
     bool rightPawTyping = false;
 
     std::unordered_map<PhysicalKey, float> keyGlow;
+    claude_bug::Legs bugLegs;
     std::vector<FloatingKeycap> floatingKeycaps;
     std::vector<PurrSparkle> sparkles;
 
@@ -2242,6 +2244,10 @@ public:
             }
         }
         for (PhysicalKey vk : visualActive) keyGlow[vk] = 1.0f;
+        if (renderStyle == SkinRenderStyle::ClaudeBug) {
+            const Pt mouse = { leftPaw.x.target, leftPaw.y.target };
+            bugLegs.step(dt, keyGlow, leftPawOnMouse ? &mouse : nullptr);
+        }
 
         for (int i = (int)floatingKeycaps.size() - 1; i >= 0; --i) {
             auto& b = floatingKeycaps[i];

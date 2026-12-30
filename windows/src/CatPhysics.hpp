@@ -15,6 +15,7 @@
 #include "../../shared/UxBehavior.hpp"
 #include "../../shared/SkinSwap.hpp"
 #include "../../shared/HuntDizzy.hpp"
+#include "../../shared/ClaudeBugLegs.hpp"
 
 enum class CatCoatTheme : int {
     ClassicBlack = 0,
@@ -604,6 +605,7 @@ public:
     PhysicalKey kbSparkKey = PhysicalKey::None;
 
     std::unordered_map<PhysicalKey, float> keyGlow;
+    claude_bug::Legs bugLegs;
     std::vector<FloatingKeycap> floatingKeycaps;
     std::vector<PurrSparkle> sparkles;
 
@@ -927,7 +929,8 @@ public:
     }
 
     void step(float rawDt, const RECT& windowRect, InputEngine& engine, const CatSettings& settings,
-              bool douniTyping = false, bool douniSkin = false, bool isClassicBuiltIn = false, bool beagleSkin = false) {
+              bool douniTyping = false, bool douniSkin = false, bool isClassicBuiltIn = false, bool beagleSkin = false,
+              bool claudeBugSkin = false) {
         float dt = std::min(rawDt, 1.0f / 25.0f);
         time += dt;
         engine.pollMouse(dt);
@@ -1609,6 +1612,10 @@ public:
             }
         }
         for (PhysicalKey vk : visualActive) keyGlow[vk] = 1.0f;
+        if (claudeBugSkin) {
+            const Pt mouse = { leftPaw.x.target, leftPaw.y.target };
+            bugLegs.step(dt, keyGlow, leftPawOnMouse ? &mouse : nullptr);
+        }
 
         // 9. Floating keycaps
         for (int i = (int)floatingKeycaps.size() - 1; i >= 0; --i) {

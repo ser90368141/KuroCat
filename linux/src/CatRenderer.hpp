@@ -14,7 +14,7 @@
 #include "CatPhysics.hpp"
 #include "../../shared/SkinSpec.hpp"
 #include "../../shared/Rig.hpp"
-#include "../../shared/ClaudeBugLegs.hpp"
+#include "../../shared/ClaudeBugHeadphones.hpp"
 #include "../../shared/PartTextureWarp.hpp"
 #include "../../shared/GamepadTail.hpp"
 #include "../../shared/KeyboardSkinSpec.hpp"
@@ -438,9 +438,7 @@ public:
             }
             drawKeyboard(cr, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal);
             drawClaudeBug(cr, physics, skin);
-            if (physics.musicIntensity > 0.01f) {
-                drawMusicHeadphones(cr, {kurorig::SeatX + physics.bodyShiftX.value, kurorig::ClaudeBugCenterY + lie * kurorig::ClaudeBugSleepOffset - scruff * kurorig::ClaudeBugLiftOffset}, physics, settings.eyeTheme, skin);
-            }
+            drawClaudeBugHeadphones(cr, physics, settings.eyeTheme);
             drawSparkles(cr, physics, settings.eyeTheme, settings.flipHorizontal);
             drawFloatingKeycaps(cr, physics, settings.flipHorizontal, badgeScale);
             cairo_restore(cr);
@@ -530,7 +528,7 @@ public:
         const float width = kurorig::ClaudeBugLegWidth;
         const float half = width / 2;
         for (const auto& leg : claude_bug::legPoses(physics, cx, cy)) {
-            const float elbowY = rootY + std::round((leg.tipY - rootY) / (2 * kurorig::ClaudeBugLegGrid)) * kurorig::ClaudeBugLegGrid;
+            const float elbowY = (rootY + leg.tipY) / 2;
             rect(leg.rootX - half, rootY, width, elbowY - rootY + half, orange);
             rect(std::min(leg.rootX, leg.tipX) - half, elbowY - half,
                  std::abs(leg.tipX - leg.rootX) + width, width, orange);
@@ -549,6 +547,23 @@ public:
         for (float x : {-kurorig::ClaudeBugEyeOffsetX, kurorig::ClaudeBugEyeOffsetX}) {
             rect(x - kurorig::ClaudeBugEyeWidth / 2 + gaze, eyeY, kurorig::ClaudeBugEyeWidth, eyeHeight, ink);
         }
+    }
+
+    static void drawClaudeBugHeadphones(cairo_t* cr, const CatPhysics& physics, EyeColorTheme eyeTheme) {
+        const float cx = kurorig::SeatX + physics.bodyShiftX.value;
+        const float cy = kurorig::ClaudeBugCenterY + physics.lieIntensity.value * kurorig::ClaudeBugSleepOffset - physics.scruffDrag.value * kurorig::ClaudeBugLiftOffset;
+        const RGBA accent = eyePrimary(eyeTheme);
+        claude_bug::drawHeadphones(physics.musicIntensity, physics.musicPhase,
+            [&](float x, float y, float w, float h, claude_bug::HeadphoneInk ink, float alpha) {
+                if (ink == claude_bug::HeadphoneInk::Accent) {
+                    cairo_set_source_rgba(cr, accent.r, accent.g, accent.b, alpha);
+                } else {
+                    const unsigned color = claude_bug::headphoneColor(ink);
+                    cairo_set_source_rgba(cr, ((color >> 16) & 255) / 255.0, ((color >> 8) & 255) / 255.0, (color & 255) / 255.0, alpha);
+                }
+                cairo_rectangle(cr, cx + x, cy + y, w, h);
+                cairo_fill(cr);
+            });
     }
 
     static void drawStandardCatAndEffects(cairo_t* cr, const CatPhysics& physics, const CatSettings& settings,

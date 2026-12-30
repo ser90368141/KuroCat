@@ -663,6 +663,94 @@ struct Spring2D {
     }
 }
 
+// MARK: - Claude Bug Legs
+
+/// Leg motion of the Claude Bug; mirrors shared/ClaudeBugLegs.hpp, keep both in step.
+struct ClaudeBugLegs {
+    /// Critically damped follower solved exactly: never overshoots and is stable at any frame rate.
+    struct Glide {
+        var value: CGFloat = 0
+        var velocity: CGFloat = 0
+
+        mutating func step(to target: CGFloat, speed: CGFloat, dt: CGFloat) {
+            let offset = value - target
+            let push = velocity + speed * offset
+            let decay = CGFloat(exp(Double(-speed * dt)))
+            value = target + (offset + push * dt) * decay
+            velocity = (velocity - speed * push * dt) * decay
+        }
+
+        mutating func snap(to target: CGFloat) {
+            value = target
+            velocity = 0
+        }
+    }
+
+    struct Leg {
+        var reach = Glide()  // 0: standing, 1: foot on its target
+        var x = Glide()      // target in canvas coordinates
+        var y = Glide()
+    }
+
+    static let roots: [CGFloat] = [-KuroRig.claudeBugLegOuterX, -KuroRig.claudeBugLegInnerX,
+                                   KuroRig.claudeBugLegInnerX, KuroRig.claudeBugLegOuterX]
+    /// A released key keeps its foot this long, so that a short tap still lands.
+    private static let holdGlow: CGFloat = 0.35
+
+    private(set) var legs = Array(repeating: Leg(), count: 4)
+    private(set) var typing = Glide()
+
+    /// True while a foot travels, so that the idle cadence does not drop its frames.
+    var isMoving: Bool {
+        legs.contains { leg in
+            abs(leg.reach.velocity) > 0.05
+                || (leg.reach.value > 0.02 && (abs(leg.x.velocity) > 1 || abs(leg.y.velocity) > 1))
+        }
+    }
+
+    mutating func step(dt: CGFloat, keyGlow: [PhysicalKey: CGFloat], mouse: CGPoint?) {
+        var targets = Array(repeating: CGPoint.zero, count: legs.count)
+        var glows = Array(repeating: CGFloat(0), count: legs.count)
+        // Each foot owns a quarter of the physical keyboard; chords can engage all four.
+        for (key, value) in keyGlow {
+            let glow = max(0, min(1, value))
+            if glow < Self.holdGlow { continue }
+            let point = KeyboardLayout.canvasPoint(for: key)
+            let offset = point.x - KuroRig.seatX
+            var index = 0
+            for i in 1..<Self.roots.count {
+                if abs(offset - Self.roots[i]) < abs(offset - Self.roots[index]) { index = i }
+            }
+            let old = targets[index]
+            if glow > glows[index] || (glow == glows[index] &&
+               (point.y < old.y || (point.y == old.y && point.x < old.x))) {
+                targets[index] = point
+                glows[index] = glow
+            }
+        }
+
+        var anyKey = false
+        for i in legs.indices {
+            let onKey = glows[i] > 0
+            anyKey = anyKey || onKey
+            let goal: CGPoint? = onKey ? targets[i] : (i == 0 ? mouse : nil)
+            if let target = goal {
+                let speed = onKey ? KuroRig.claudeBugLegKeySpeed : KuroRig.claudeBugLegMouseSpeed
+                if legs[i].reach.value < 0.02 {  // still standing: aim without a visible jump
+                    legs[i].x.snap(to: target.x)
+                    legs[i].y.snap(to: target.y)
+                }
+                legs[i].x.step(to: target.x, speed: speed, dt: dt)
+                legs[i].y.step(to: target.y, speed: speed, dt: dt)
+                legs[i].reach.step(to: 1, speed: speed, dt: dt)
+            } else {
+                legs[i].reach.step(to: 0, speed: KuroRig.claudeBugLegReleaseSpeed, dt: dt)
+            }
+        }
+        typing.step(to: anyKey ? 1 : 0, speed: KuroRig.claudeBugLegReleaseSpeed, dt: dt)
+    }
+}
+
 // MARK: - Particles
 
 struct FloatingKeycap {
@@ -1064,6 +1152,7 @@ final class CatPhysics {
 
     // Keycap glow & press depths
     var keyGlow: [PhysicalKey: CGFloat] = [:]
+    var bugLegs = ClaudeBugLegs()
     var floatingKeycaps: [FloatingKeycap] = []
     var sparkles: [PurrSparkle] = []
     private var nextBadgeID = 1
@@ -2282,6 +2371,9 @@ final class CatPhysics {
             for vk in visualActive {
                 keyGlow[vk] = 1.0
             }
+        }
+        if activeSkin.renderStyle == .claudeBug {
+            bugLegs.step(dt: dt, keyGlow: keyGlow, mouse: leftPawOnMouse ? leftPaw.target : nil)
         }
 
         // 9. Update floating keycaps
@@ -3507,10 +3599,18 @@ enum KuroRig {
     static let claudeBugLegRestY: CGFloat = 56.0
     static let claudeBugLegSleepShorten: CGFloat = 24.0
     static let claudeBugLegDragStretch: CGFloat = 10.0
-    static let claudeBugLegGrid: CGFloat = 4.0
     static let claudeBugLegIdleBob: CGFloat = 8.0
-    static let claudeBugLegTypingBob: CGFloat = 8.0
+    static let claudeBugLegTypingBob: CGFloat = 4.0
+    static let claudeBugLegMusicBob: CGFloat = 6.0
     static let claudeBugLegDragSway: CGFloat = 12.0
+    static let claudeBugLegKeySpeed: CGFloat = 32.0
+    static let claudeBugLegMouseSpeed: CGFloat = 14.0
+    static let claudeBugLegReleaseSpeed: CGFloat = 12.0
+    static let claudeBugHeadphonePixel: CGFloat = 4.0
+    static let claudeBugHeadphoneCupWidth: CGFloat = 16.0
+    static let claudeBugHeadphoneCupHeight: CGFloat = 32.0
+    static let claudeBugHeadphoneCupTop: CGFloat = -34.0
+    static let claudeBugHeadphoneDrop: CGFloat = 14.0
 
     static let gamepadHitHalfWidth: CGFloat = 62.0
     static let gamepadHitTop: CGFloat = -28.0
